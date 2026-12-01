@@ -503,10 +503,10 @@ export class Battle {
     const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 8).rotateX(Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x4a4a3a }));
     const pos = o.clone().addScaledVector(d, 0.8);
     mesh.position.copy(pos); this.scene.add(mesh);
-    this.rockets.push({ pos, vel: d.clone().multiplyScalar(85), mesh, t: 0 });
+    this.rockets.push({ pos, vel: d.clone().multiplyScalar(85), mesh, t: 0, owner: p, from: o.clone() });
     for (let i = 0; i < 10; i++) this.effects.smoke.spawn(o.x - d.x, o.y - d.y * 0.5, o.z - d.z, -d.x * 4 + (Math.random() - 0.5) * 2, 0.5, -d.z * 4 + (Math.random() - 0.5) * 2, 1.5, 1.2, 0.75, 0.73, 0.7, 0.5, 0, 1.5, 1);
     audio.explosion(3, 0, false);
-    this.stats.shots++;
+    if (p.isPlayer) this.stats.shots++;
   }
 
   _spotting() {
@@ -772,7 +772,7 @@ export class Battle {
       let dm = dmg * Math.pow(1 - dd / radius, 1.5);
       if (!this.world.los(x, y + 0.6, z, t.pos.x, t.pos.y + 1.0, t.pos.z)) dm *= 0.2;
       if (t.crouch) dm *= 0.8;
-      if (owner) owner._lastWeapon = big ? 'Artillery' : 'Grenade';
+      if (owner) owner._lastWeapon = owner.isVehicle ? owner.w.name : big ? 'Artillery' : 'Grenade';
       t.damage(dm, owner || null, { x, z });
     }
     if (owner) owner._lastWeapon = null;

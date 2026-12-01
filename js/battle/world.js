@@ -166,6 +166,16 @@ export class World {
     for (let j = cj0; j <= cj1; j++) for (let i = ci0; i <= ci1; i++) this.cells[j * CN + i].push(o);
     return o;
   }
+  // Moving obstacles (vehicles): a compound obstacle re-filed into the spatial cells as it moves.
+  addDynamic(o) { o.id = this.obstacles.length; o.st = 0; o.cellIdx = []; o.dynamic = true; this.moveDynamic(o); return o; }
+  moveDynamic(o) {
+    for (const k of o.cellIdx) { const a = this.cells[k], i = a.indexOf(o); if (i >= 0) a.splice(i, 1); }
+    o.cellIdx = [];
+    if (o.removed) return;
+    const ci0 = clamp(Math.floor((o.x0 + EXT) / CS), 0, CN - 1), ci1 = clamp(Math.floor((o.x1 + EXT) / CS), 0, CN - 1);
+    const cj0 = clamp(Math.floor((o.z0 + EXT) / CS), 0, CN - 1), cj1 = clamp(Math.floor((o.z1 + EXT) / CS), 0, CN - 1);
+    for (let j = cj0; j <= cj1; j++) for (let i = ci0; i <= ci1; i++) { const k = j * CN + i; this.cells[k].push(o); o.cellIdx.push(k); }
+  }
   isClear(x, z, r) {
     for (const c of this.clear) if ((c.x - x) ** 2 + (c.z - z) ** 2 < (c.r + r) ** 2) return false;
     return true;
@@ -1345,7 +1355,7 @@ export class World {
 
   // ---------- spatial queries ----------
   // Ray vs world. Returns distance to first hit (obstacle or terrain), or Infinity.
-  raycast(ox, oy, oz, dx, dy, dz, maxT, skipTerrain = false) {
+  raycast(ox, oy, oz, dx, dy, dz, maxT, skipTerrain = false, skip = null) {
     let best = maxT;
     let hitObj = null;
     const st = ++this.stamp;
@@ -1359,7 +1369,7 @@ export class World {
     for (let guard = 0; guard < 200; guard++) {
       if (cx < 0 || cz < 0 || cx >= CN || cz >= CN || tcur > best) break;
       for (const o of this.cells[cz * CN + cx]) {
-        if (o.st === st) continue; o.st = st;
+        if (o.st === st || o === skip) continue; o.st = st;
         if (o.type === 'house') {
           const tb = rayBox(ox, oy, oz, dx, dy, dz, o);
           if (tb < 0 || tb >= best) continue;
@@ -1388,11 +1398,11 @@ export class World {
     this.lastHit = hitObj;
     return best < maxT ? best : Infinity;
   }
-  los(ax, ay, az, bx, by, bz) {
+  los(ax, ay, az, bx, by, bz, skip = null) {
     const dx = bx - ax, dy = by - ay, dz = bz - az;
     const L = Math.hypot(dx, dy, dz);
     if (L < 0.01) return true;
-    return this.raycast(ax, ay, az, dx / L, dy / L, dz / L, L - 0.3) === Infinity;
+    return this.raycast(ax, ay, az, dx / L, dy / L, dz / L, L - 0.3, false, skip) === Infinity;
   }
 
   // Ground height under a point, considering walkable obstacle tops.
@@ -1411,13 +1421,13 @@ export class World {
   }
 
   // Push a circle out of obstacles. p: {x, y(feet), z}
-  collide(p, r, height = 1.8) {
+  collide(p, r, height = 1.8, skip = null) {
     const cx = clamp(Math.floor((p.x + EXT) / CS), 0, CN - 1), cz = clamp(Math.floor((p.z + EXT) / CS), 0, CN - 1);
     let hit = false;
     const st = ++this.stamp;
     for (let j = Math.max(0, cz - 1); j <= Math.min(CN - 1, cz + 1); j++) for (let i = Math.max(0, cx - 1); i <= Math.min(CN - 1, cx + 1); i++) {
       for (const o of this.cells[j * CN + i]) {
-        if (o.st === st) continue; o.st = st;
+        if (o.st === st || o === skip) continue; o.st = st;
         if (o.y1 <= p.y + 0.6 || o.y0 >= p.y + height) continue;
         if (o.type === 'house') {
           if (p.x < o.x0 - r || p.x > o.x1 + r || p.z < o.z0 - r || p.z > o.z1 + r) continue;

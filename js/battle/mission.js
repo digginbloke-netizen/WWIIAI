@@ -9,6 +9,7 @@ import { audio } from '../audio.js';
 import { clamp } from '../util.js';
 import * as M from './models.js';
 import { DIRECTOR } from './director.js';
+import { Vehicle } from './vehicles.js';
 
 const MIX = ['rifleman', 'rifleman', 'assault', 'rifleman', 'support', 'assault'];
 const SLOTS = [[-2.6, 3.2], [2.6, 3.2], [-4.2, 6.5], [4.2, 6.5], [0, 8], [-5, 9], [5, 9], [0, 11]];
@@ -32,7 +33,7 @@ export class Mission extends Battle {
     this.stealth = true; this.alarm = false; this.alarmPos = null;
     this.qrfT = Infinity; this.destroyed = []; this.charges = []; this.fires = []; this.rockets = [];
     this.garrisonDead = 0; this.extractConfirm = 0; this.squadHold = false;
-    this.msquads = []; this.aiObjectives = []; this.vehicles = [];
+    this.msquads = []; this.aiObjectives = []; this.vehicles = []; this.armor = [];
     this.frontActive = false;
     this.tickets = { allies: 1, axis: 1 }; this.tickets0 = { allies: 1, axis: 1 };
     this.combatants = [this.player];
@@ -103,7 +104,7 @@ export class Mission extends Battle {
       const dc = cfg.defense || { attackers: 40, defenders: 20 };
       const sq = this._squad('allies', { role: 'guard', obj: DEF.nav.idx });
       const nd = clamp(Math.round(dc.defenders * 0.7), 10, 18);
-      for (let i = 0; i < nd; i++) { const b = this._bot('allies', MIX[i % 6], sq, DEF.x, DEF.z, DEF.r * 0.6); b.alert = true; }
+      for (let i = 0; i < nd; i++) { const b = this._bot('allies', MIX[i % 6], sq, DEF.x, DEF.z, DEF.r * 0.6); b.alert = true; if (i < 3) b.atRounds = 2; } // a bazooka team on the line
       // MG nests: a gun team in each, and they stay at their gun
       for (const n of DEF.nests || []) {
         const nq = this._squad('allies', { role: 'guard', obj: n.nav.idx, fixed: true });
@@ -141,6 +142,7 @@ export class Mission extends Battle {
         const sq = this._squad('allies', { role: 'assault', obj: t.nav.idx });
         const sx = clamp(t.x + (Math.random() - 0.5) * 200, -HALF + 40, HALF - 40);
         for (let j = 0; j < 8; j++) { const b = this._bot('allies', MIX[j % 6], sq, sx, HALF - 30, 8); b.yaw = Math.PI; }
+        if (i === 0 && Math.random() < 0.6) { const v = this.spawnVehicle('sherman', sx + 10, HALF - 36, Math.PI, { x: t.x, z: t.z, r: 25 }); v.maxSpeed = 3.2; } // a Sherman goes in with the first platoon
         this.aiObjectives.push({ team: 'allies', target: t, label: 'assault', held: 0, done: false, squad: sq });
       });
     }
@@ -150,6 +152,7 @@ export class Mission extends Battle {
       const sq = this._squad('axis', { role: 'assault', obj: goal.idx });
       for (let j = 0; j < 10; j++) this._bot('axis', MIX[j % 6], sq, goal.x + (Math.random() - 0.5) * 160, -HALF + 40, 10);
       sq.members.forEach((b) => (b.alert = true));
+      if (Math.random() < 0.6) { const v = this.spawnVehicle('panzer4', goal.x + 15, -HALF + 36, 0, { x: goal.x, z: goal.z, r: 25 }); v.maxSpeed = 3.2; }
       this.aiObjectives.push({ team: 'axis', target: goal, label: 'counterattack', held: 0, done: false, squad: sq });
     }
 
@@ -451,6 +454,8 @@ export class Mission extends Battle {
   _squad(team, props) { const sq = { team, members: [], obj: 0, ...props }; this.msquads.push(sq); return sq; }
   _bot(team, cls, sq, x, z, r) {
     const b = new Bot(this, team, cls);
+    // some riflemen carry an anti-tank weapon: a Panzerfaust, or a bazooka round for the team's launcher
+    if (cls === 'assault' || cls === 'rifleman') b.atRounds = Math.random() < (team === 'axis' ? 0.25 : 0.18) ? 1 : 0;
     b.squadRef = sq; sq.members.push(b); this.bots.push(b);
     const p = this._safeSpot(x, z, r);
     b.spawn(p.x, p.z, sq);
@@ -580,14 +585,81 @@ export class Mission extends Battle {
     p.satchels--;
     const a = this._nearestAsset();
     const v = this.vehicles.find((v) => v.alive && Math.hypot(v.x - p.pos.x, v.z - p.pos.z) < 5);
-    const bk = !a && !v ? this._nearBunker() : null;
+    const av = !a && !v ? this._nearArmor() : null;
+    const bk = !a && !v && !av ? this._nearBunker() : null;
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.22), new THREE.MeshLambertMaterial({ color: 0x5a5236 }));
     const fx = p.pos.x - Math.sin(p.yaw) * 0.7, fz = p.pos.z - Math.cos(p.yaw) * 0.7;
     mesh.position.set(fx, this.world.groundAt(fx, fz, p.pos.y + 0.5) + 0.09, fz);
     this.scene.add(mesh);
-    this.charges.push({ x: fx, z: fz, y: mesh.position.y, t: 9, mesh, beep: 0, asset: a, bunker: bk });
-    this.hud.message(a ? `Charge set on the ${assetLabel(a).toLowerCase()} — 9 seconds, get clear!` : v ? 'Charge set on the truck — 9 seconds!' : bk ? 'Charge set on the bunker — 9 seconds, get clear!' : 'Charge set — 9 seconds!', 2.5);
+    this.charges.push({ x: fx, z: fz, y: mesh.position.y, t: 9, mesh, beep: 0, asset: a, bunker: bk, armor: av });
+    this.hud.message(a ? `Charge set on the ${assetLabel(a).toLowerCase()} — 9 seconds, get clear!` : v ? 'Charge set on the truck — 9 seconds!' : av ? `Charge set on the ${av.name} — 9 seconds, get clear!` : bk ? 'Charge set on the bunker — 9 seconds, get clear!' : 'Charge set — 9 seconds!', 2.5);
     audio.click();
+  }
+  _nearArmor() {
+    const p = this.player.pos;
+    return this.armor.find((v) => v.alive && v.team !== 'allies' && Math.hypot(v.pos.x - p.x, v.pos.z - p.z) < v.T.len * 0.5 + 1.8) || null;
+  }
+  // ---------- armour ----------
+  spawnVehicle(type, x, z, yaw, goal) {
+    const p = this._safeSpot(x, z, 6);
+    const v = new Vehicle(this, type, p.x, p.z, yaw);
+    if (goal) v.setGoal(goal.x, goal.z, goal.r || 15);
+    this.armor.push(v);
+    return v;
+  }
+  onVehicleDestroyed(v, by) {
+    const near = this.player.alive && Math.hypot(v.pos.x - this.player.pos.x, v.pos.z - this.player.pos.z) < 300;
+    if (by && by.isPlayer) { this.stats.tanks = (this.stats.tanks || 0) + 1; this.hud.message(`${v.name} destroyed!`, 2.5); }
+    else if (near) this.hud.news(`${v.team === 'axis' ? 'A German' : 'An Allied'} ${v.name} has been knocked out`, v.team === 'axis' ? 'good' : 'bad');
+    if (v.team === 'axis') this.garrisonDead += 3;
+    // the crew bails out (those that can)
+    const n = v.type === 'halftrack' ? 1 : 2;
+    const sq = this._squad(v.team, { role: 'guard', obj: 0 });
+    for (let i = 0; i < n; i++) if (Math.random() < 0.6) { const b = this._bot(v.team, 'assault', sq, v.pos.x + (Math.random() - 0.5) * 4, v.pos.z + (Math.random() - 0.5) * 4, 3); b.alert = true; b.health = 50; }
+    sq.obj = this._nearestNav(v.pos);
+    this.combatants = [...this.bots, this.player];
+  }
+  // troops ride in a half-track to a dismount point, then go in on foot
+  unloadVehicle(v, frac = 1) {
+    if (v.unloaded) return;
+    v.unloaded = true; v.goal = null;
+    const n = Math.round((v.riders || 0) * frac);
+    const sq = v.riderSq || this._squad(v.team, { role: 'assault', obj: v.riderObj || this._nearestNav(v.pos) });
+    const bx = v.pos.x - Math.sin(v.yaw) * 4, bz = v.pos.z - Math.cos(v.yaw) * 4;
+    for (let i = 0; i < n; i++) { const b = this._bot(v.team, MIX[i % 6], sq, bx, bz, 3); b.alert = true; b.yaw = v.yaw; }
+    this.combatants = [...this.bots, this.player];
+  }
+  _armorFeedback(v, by) { if (by && by.isPlayer) { this.hud.hitmarker(false, !v.alive); if (v.alive) this.hud.message(`Hit on the ${v.name}${v.lastMult < 0.5 ? ' — the front armour held' : ''}`, 1.5); } }
+  _nearestNav(pos) {
+    const t = this.world.targets; let best = 0, bd = Infinity;
+    for (let i = 0; i < t.length; i++) { if (t[i].dynamic) continue; const d = Math.hypot(t[i].x - pos.x, t[i].z - pos.z); if (d < bd) { bd = d; best = i; } }
+    return best;
+  }
+  // infantry with a Panzerfaust or a bazooka round go after enemy armour that comes close
+  _antiTank() {
+    if (!this.armor.some((v) => v.alive)) return;
+    const W = this.world;
+    for (const b of this.bots) {
+      if (!b.alive || !b.atRounds || b.carrier || b.role === 'follow' || b.role === 'captive' || this.time < (b.atT || 0)) continue;
+      for (const v of this.armor) {
+        if (!v.alive || v.team === b.team) continue;
+        const d = Math.hypot(v.pos.x - b.pos.x, v.pos.z - b.pos.z);
+        if (d > (b.team === 'axis' ? 45 : 90) || d < 10) continue;
+        const e = { x: b.pos.x, y: b.eyeY(), z: b.pos.z };
+        const dx = v.pos.x - e.x, dy = v.pos.y + 1.1 - e.y, dz = v.pos.z - e.z, L = Math.hypot(dx, dy, dz);
+        const t = W.raycast(e.x, e.y, e.z, dx / L, dy / L, dz / L, L);
+        if (t === Infinity || !(W.lastHit && W.lastHit.vehicle === v)) continue;
+        if (Math.random() < 0.45) {
+          const err = 0.01 + d * 0.0006;
+          const dir = new THREE.Vector3(dx / L + (Math.random() - 0.5) * err, dy / L + 0.004 + (Math.random() - 0.5) * err, dz / L + (Math.random() - 0.5) * err).normalize();
+          b.yaw = Math.atan2(dx, dz);
+          this.fireRocket(new THREE.Vector3(e.x, e.y, e.z), dir, b);
+          b.atRounds--;
+        }
+        b.atT = this.time + 6 + Math.random() * 4;
+        break;
+      }
+    }
   }
   _nearBunker() {
     const p = this.player.pos;
@@ -709,6 +781,13 @@ export class Mission extends Battle {
   }
   explode(x, y, z, radius, dmg, owner, big = false) {
     super.explode(x, y, z, radius, dmg, owner, big);
+    // armour: a shell or grenade landing on (or right by) a vehicle hurts it, mostly through the thin roof and deck
+    for (const v of this.armor) {
+      if (!v.alive || v === owner) continue;
+      const d = Math.hypot(v.pos.x - x, v.pos.z - z), reach = radius + v.T.wid * 0.5;
+      if (d > reach) continue;
+      v.hit(dmg * (big ? 0.55 : 0.3) * (1 - d / reach * 0.7), null, owner);
+    }
     // everyone nearby gets their head down
     if (big) {
       for (const bt of this.bots) if (bt.alive && Math.hypot(bt.pos.x - x, bt.pos.z - z) < 35) { bt.duckUntil = this.time + 5 + Math.random() * 4; bt.suppress = 1; }
@@ -809,6 +888,9 @@ export class Mission extends Battle {
       if (this.def) this._defense(1.2);
     }
     this._updateConvoy(dt);
+    for (const v of this.armor) v.update(dt);
+    this.atT = (this.atT || 0) - dt;
+    if (this.atT <= 0) { this.atT = 0.5; this._antiTank(); }
     this._landing(dt);
     this._artillery(dt);
     // demolition charges
@@ -818,6 +900,7 @@ export class Mission extends Battle {
       if (ch.t <= 0) {
         this.scene.remove(ch.mesh); ch.mesh.geometry.dispose();
         if (ch.asset && ch.asset.alive) { ch.asset.hp = 0; this._destroyAsset(ch.asset, p); }
+        if (ch.armor && ch.armor.alive && Math.hypot(ch.armor.pos.x - ch.x, ch.armor.pos.z - ch.z) < ch.armor.T.len * 0.6 + 2) { p._lastWeapon = 'Demolition charge'; ch.armor.hit(1500, null, p); }
         if (ch.bunker && !ch.bunker.blown) {
           // the blast goes through the slit and the door: nobody inside survives
           const B = ch.bunker; B.blown = true;
@@ -833,17 +916,20 @@ export class Mission extends Battle {
       r.t += dt;
       const step = r.vel.length() * dt;
       const d = r.vel.clone().normalize();
-      const hit = w.raycast(r.pos.x, r.pos.y, r.pos.z, d.x, d.y, d.z, step + 0.2);
-      const hitBot = this.bots.find((b) => b.alive && b.team === 'axis' && b.rayHit(r.pos, d) && b.rayHit(r.pos, d).t < step);
+      const own = r.owner || p, foe = own.team === 'axis' ? 'allies' : 'axis';
+      const hit = w.raycast(r.pos.x, r.pos.y, r.pos.z, d.x, d.y, d.z, step + 0.2, false, own.isVehicle ? own.obs : null);
+      const armorHit = hit !== Infinity && w.lastHit && w.lastHit.vehicle;
+      const hitBot = this.bots.find((b) => b.alive && b.team === foe && b.rayHit(r.pos, d) && b.rayHit(r.pos, d).t < step);
       const hitVeh = this.vehicles.find((v) => v.alive && v.mesh.visible && Math.hypot(v.x - r.pos.x, v.z - r.pos.z) < 2.5);
       r.pos.addScaledVector(r.vel, dt); r.vel.y -= 2 * dt;
       r.mesh.position.copy(r.pos); r.mesh.lookAt(r.pos.clone().add(r.vel));
       this.effects.smoke.spawn(r.pos.x, r.pos.y, r.pos.z, 0, 0.3, 0, 0.8, 0.5, 0.7, 0.7, 0.7, 0.4, 0, 1.2, 1);
       if (hit !== Infinity || hitBot || hitVeh || r.t > 4 || r.pos.y < w.H(r.pos.x, r.pos.z)) {
         r.done = true; this.scene.remove(r.mesh);
-        this.explode(r.pos.x, r.pos.y, r.pos.z, 4.5, 330, p, false);
-        if (hitVeh) { hitVeh.hp -= 200; if (hitVeh.hp <= 0) this._killVehicle(hitVeh, p); }
-        const a = this._assetNear(r.pos, 3); if (a) { a.hp -= 180; if (a.hp <= 0) this._destroyAsset(a, p); }
+        if (armorHit) { own._lastWeapon = own.team === 'axis' ? 'Panzerfaust' : 'Bazooka'; armorHit.hit(420, r.from || r.pos, own); this._armorFeedback(armorHit, own); }
+        this.explode(r.pos.x, r.pos.y, r.pos.z, 4.5, 330, own, false);
+        if (hitVeh) { hitVeh.hp -= 200; if (hitVeh.hp <= 0) this._killVehicle(hitVeh, own); }
+        if (own.team === 'allies') { const a = this._assetNear(r.pos, 3); if (a) { a.hp -= 180; if (a.hp <= 0) this._destroyAsset(a, own); } }
       }
     }
     this.rockets = this.rockets.filter((r) => !r.done);
@@ -881,6 +967,7 @@ export class Mission extends Battle {
       const a = this._nearestAsset();
       if (a) prompt = `[F] Plant demolition charge — ${assetLabel(a)}${p.satchels ? '' : ' (none left)'}`;
       if (this.vehicles.some((v) => v.alive && v.mesh.visible && Math.hypot(v.x - p.pos.x, v.z - p.pos.z) < 5)) prompt = '[F] Plant demolition charge — truck';
+      else if (!a && this._nearArmor()) prompt = `[F] Plant demolition charge — ${this._nearArmor().name}${p.satchels ? '' : ' (none left)'}`;
       else if (!a) { const bk = this._nearBunker(); if (bk && !bk.blown) prompt = `[F] Plant demolition charge — bunker${p.satchels ? '' : ' (none left)'}`; }
       if (this.docs && !this.docs.taken && Math.hypot(this.docs.x - p.pos.x, this.docs.z - p.pos.z) < 2.5) prompt = '[E] Take the documents';
       if (this.pows.some((b) => b.alive && b.role === 'captive' && b.pos.distanceTo(p.pos) < 4)) prompt = '[E] Free the prisoners';
@@ -952,7 +1039,15 @@ export class Mission extends Battle {
       };
       const nests = (P.nests || []).filter((n) => n.crew && n.crew.members.some((b) => b.alive));
       const nMain = Math.round(D.size * (nests.length ? 0.55 : 0.8));
-      raise(P.nav.idx, nMain, clamp(P.x + (Math.random() - 0.5) * 80, -HALF + 40, HALF - 40));
+      const mainX = clamp(P.x + (Math.random() - 0.5) * 80, -HALF + 40, HALF - 40);
+      raise(P.nav.idx, nMain, mainX);
+      // armour joins the later waves: a Panzer IV with the main assault, then a half-track of Panzergrenadiers
+      if (D.sent >= 3) { const t = this.spawnVehicle('panzer4', mainX + 12, z0 - 10, 0, { x: P.x, z: P.z, r: 35 }); t.maxSpeed = 3.0; }
+      if (D.sent >= 5) {
+        const hx = clamp(mainX + (Math.random() < 0.5 ? -90 : 90), -HALF + 40, HALF - 40);
+        const ht = this.spawnVehicle('halftrack', hx, z0 - 20, 0, { x: hx + (P.x - hx) * 0.5, z: P.z - 120, r: 12 });
+        ht.riders = 6; ht.riderObj = P.nav.idx; ht.onArrive = (v) => this.unloadVehicle(v);
+      }
       if (nests.length) {
         const flanks = nests.length > 1 ? [nests[0], nests[nests.length - 1]] : nests;
         flanks.forEach((n) => raise(n.nav.idx, Math.max(3, Math.round((D.size - nMain) / flanks.length)), clamp(n.x + (n.x < P.x ? -60 : 60), -HALF + 40, HALF - 40)));

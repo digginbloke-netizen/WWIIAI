@@ -85,6 +85,8 @@ D._pickAllied = function () {
       if (posts.length) c.push({ w: defending ? 3 : 1.2, type: 'defend', target: posts[Math.floor(Math.random() * posts.length)], n: 6 });
     }
     if (tgts.length) c.push({ w: defending ? 0.8 : !this.cfg.front ? 1.4 : 3, type: 'assault', target: tgts[Math.floor(Math.random() * Math.min(2, tgts.length))], n: 8 + Math.floor(Math.random() * 3) });
+    // a Sherman with an infantry section
+    if (tgts.length && !this.cfg.landing && this._tanks('allies') < 2) c.push({ w: 1.2, type: 'armor', target: tgts[0], n: 6 });
     // two platoons link up at a house short of the objective, then go in together
     if (tgts.length) {
       const t = tgts[0];
@@ -129,6 +131,11 @@ D._pickGerman = function () {
     const B = this._pickBuilding('axis', (B) => B.cz < t.z - 40 && B.cz > t.z - 260 && Math.abs(B.cx - t.x) < 220);
     if (B) c.push({ w: 2, type: 'rendezvous', target: t, bld: B.idx, n: 10 });
   }
+  // a Panzer IV with a half-track of Panzergrenadiers
+  if (d.front && !this.cfg.landing && !this.cfg.defense && this._tanks('axis') < 2) {
+    const tg = lost[0] || (this.cfg.front && this.cfg.front.attacker === 'axis' ? w.wpAllies[Math.floor(Math.random() * w.wpAllies.length)] : null);
+    if (tg) c.push({ w: lost.length ? 1.6 : 1.0, type: 'panzer', target: tg, n: 6 });
+  }
   // occupy houses near German positions and make strongpoints of them
   {
     const ref = [...w.strongpoints.filter((s) => s.owner === 'axis'), ...w.wpAxis];
@@ -150,6 +157,35 @@ D._pickGerman = function () {
   return pickW(c);
 };
 
+D._tanks = function (team) { return (this.armor || []).filter((v) => v.alive && v.team === team).length; };
+// armour: a tank leads, the infantry follow (Allies) or ride in a half-track to a dismount point (Germans)
+D._launchArmor = function (team, op) {
+  const w = this.world, d = this.dir;
+  const n = Math.max(2, Math.min(op.n, d.pool[team]));
+  if (d.pool[team] < 4) return;
+  d.pool[team] -= n + 3;
+  const at = this._edgeSpawn(team, op.target.x);
+  const idx = op.target.nav ? op.target.nav.idx : w.targets.indexOf(op.target);
+  const yaw = team === 'allies' ? Math.PI : 0;
+  const tank = this.spawnVehicle(team === 'allies' ? 'sherman' : 'panzer4', at.x, at.z, yaw, { x: op.target.x, z: op.target.z, r: 25 });
+  tank.maxSpeed = 3.4;
+  const sq = this._squad(team, { role: 'assault', obj: idx, mobile: true, op });
+  let ht = null;
+  if (team === 'allies') {
+    for (let i = 0; i < n; i++) { const b = this._bot(team, MIX[i % MIX.length], sq, at.x + 8, at.z + 6, 6); b.yaw = yaw; }
+  } else {
+    ht = this.spawnVehicle('halftrack', at.x + 14, at.z - 6, yaw, null);
+    const dx = op.target.x - at.x, dz = op.target.z - at.z, L = Math.hypot(dx, dz) || 1, stop = Math.max(0, L - 110);
+    ht.setGoal(at.x + dx / L * stop, at.z + dz / L * stop, 12);
+    ht.riders = n; ht.riderSq = sq; ht.riderObj = idx; ht.maxSpeed = 5; ht.onArrive = (v) => this.unloadVehicle(v);
+  }
+  this.combatants = [...this.bots, this.player];
+  const rec = { ...op, team, sq, state: 'move', t0: this.time, held: 0, vehicles: [tank, ht].filter(Boolean) };
+  rec.obj = { team, target: op.target, label: team === 'allies' ? 'assault' : 'counterattack', held: 0, done: false, squad: sq, w: 0.2 };
+  this.aiObjectives.push(rec.obj);
+  d.ops.push(rec);
+};
+
 // ---------- launching ----------
 D._edgeSpawn = function (team, nearX) {
   const p = this.player.pos, cam = this.camera.position;
@@ -164,6 +200,7 @@ D._edgeSpawn = function (team, nearX) {
   return best;
 };
 D._launch = function (team, op) {
+  if (op.type === 'armor' || op.type === 'panzer') return this._launchArmor(team, op);
   const w = this.world, d = this.dir;
   const n = Math.max(1, Math.min(op.n, d.pool[team], d.cap - this._mobileAlive(team) + 2));
   if (n < (op.type === 'fo' ? 1 : 2)) return;
@@ -249,9 +286,12 @@ D._dirOps = function (dt) {
     if (op.state === 'over') continue;
     if (op.sq2 && !op.sq.members.some((b) => b.alive)) { op.sq = op.sq2; op.sq2 = null; if (op.obj) op.obj.squad = op.sq; }
     const sq = op.sq, alive = sq.members.filter((b) => b.alive);
+    const armorUp = op.vehicles && op.vehicles.some((v) => v.alive && !(v.riders && v.unloaded));
+    if (!alive.length && armorUp) continue; // the infantry are still riding in, or the tank fights on alone
     if (!alive.length) {
       if (op.state === 'move' && !sq.members.some((b) => b.retired) && !sq.anyRetired) {
-        if (op.type === 'assault') this._report(`An Allied assault on a German position has been beaten back`, 'bad', true);
+        if (op.type === 'assault' || op.type === 'armor') this._report(`An Allied assault on a German position has been beaten back`, 'bad', true);
+        if (op.type === 'panzer') this._report(`A German armoured counterattack has been stopped`, 'good', true);
         if (op.type === 'counterattack' || (op.type === 'rendezvous' && op.team === 'axis')) this._report(`A German counterattack has been thrown back`, 'good', true);
         if (op.type === 'rendezvous' && op.team === 'allies') this._report(`An Allied assault on a German position has been beaten back`, 'bad', true);
         if (op.type === 'sabotage') this._report(`An Allied engineer team was wiped out before reaching its target`, 'bad', true);
@@ -260,7 +300,7 @@ D._dirOps = function (dt) {
     }
     const lead = alive[0];
     switch (op.type) {
-      case 'assault': case 'counterattack':
+      case 'assault': case 'counterattack': case 'armor': case 'panzer':
         if (op.obj && op.obj.done) { op.state = 'over'; sq.mobile = false; this._setRole(sq, 'guard'); }
         break;
       case 'reinforce': case 'defend': {

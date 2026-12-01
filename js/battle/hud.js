@@ -190,6 +190,14 @@ export class HUD {
       if (s.team === b.playerTeam) { if (s.role !== 'captive') { g.fillStyle = '#7fc0ff'; g.fillRect(X(s.pos.x) - 2, Z(s.pos.z) - 2, 4, 4); } }
       else if (b.time - (s.spottedT || -9) < 2 || b.time - (s.firedT || -9) < 1.2) { g.fillStyle = '#ff5544'; g.fillRect(X(s.pos.x) - 2, Z(s.pos.z) - 2, 4, 4); }
     }
+    // armour: ours always, theirs once close or recently seen firing
+    for (const v of b.armor || []) {
+      const ours = v.team === b.playerTeam;
+      if (!ours && v.alive && Math.hypot(v.pos.x - p.pos.x, v.pos.z - p.pos.z) > 260 && b.time - (v.firedT || -99) > 4) continue;
+      g.save(); g.translate(X(v.pos.x), Z(v.pos.z)); g.rotate(-v.yaw);
+      g.fillStyle = !v.alive ? '#555' : ours ? '#7fc0ff' : '#ff5544'; g.fillRect(-3.5, -5, 7, 10); g.fillStyle = '#000'; g.fillRect(-1, 2, 2, 6);
+      g.restore();
+    }
     for (const a of b.artyMarks) { g.strokeStyle = 'rgba(255,200,0,0.9)'; g.beginPath(); g.arc(X(a.x), Z(a.z), 14 * sc, 0, 6.28); g.stroke(); }
     if (p.alive) {
       const x = X(p.pos.x), z = Z(p.pos.z);
