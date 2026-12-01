@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mulberry32, makeNoise2D, clamp } from '../util.js';
 import { tex, photo, photoWall, hasPhoto } from './textures.js';
 import * as M from './models.js';
+import { gfx } from './gfx.js';
 
 // World dimensions are set per map: a compact battlefield or a full 1 km mission sector.
 export let HALF = 160;        // playable half-extent (m)
@@ -76,6 +77,7 @@ export class World {
   constructor(scene, cfg) {
     if (cfg.mode === 'mission') setDims(500, 580, 4, 4); else setDims(160, 240, 2, 2);
     this.big = cfg.mode === 'mission';
+    this.q = gfx();
     this.lod = [];
     this.scene = scene;
     this.cfg = cfg;
@@ -973,7 +975,7 @@ export class World {
     const rep = (EXT * 2) / 3.5;
     const map = photo(main, 'diff'), nor = photo(main, 'nor'), map2 = photo(second, 'diff');
     map.repeat.set(rep, rep); nor.repeat.set(rep, rep);
-    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map, normalMap: nor });
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map, normalMap: this.q.normals ? nor : null });
     mat.normalScale.set(0.8, 0.8);
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.map2 = { value: map2 };
@@ -1166,6 +1168,8 @@ export class World {
     // roofs are seen from below at the eaves; house interiors in shade shouldn't go pitch black
     mats.roof.side = THREE.DoubleSide; mats.roof2.side = THREE.DoubleSide;
     for (const k of ['wall_p', 'wall2_p', 'wall3_p', 'stonewall_p', 'boards']) { mats[k].emissive.set(0x2c2824); mats[k].emissiveMap = mats[k].map; }
+    // old graphics cards: no normal maps anywhere
+    if (!this.q.normals) for (const m of Object.values(mats)) if (m.normalMap) { m.normalMap = null; m.needsUpdate = true; }
     this.mats = mats;
     // these obstacle types are drawn as organic instanced props instead of textured boxes
     const PROP = new Set(['sandbag', 'rock', 'log', 'hay', 'wreck', 'rubble']);
@@ -1319,20 +1323,20 @@ export class World {
     const terr = this.cfg.terrain;
     if (terr !== 'city') {
       const bushes = [];
-      for (let i = 0; i < 3000 && bushes.length < 550 * SZ * SZ; i++) {
+      for (let i = 0; i < 3000 && bushes.length < 550 * SZ * SZ * this.q.clutter; i++) {
         const x = (r() - 0.5) * 236 * SZ, z = (r() - 0.5) * 236 * SZ;
         if (this.water && z - this.waterOffset() > 18) continue; // nothing green on the sand
         if (!this.boxFree(x - 0.6, z - 0.6, x + 0.6, z + 0.6, 0) || !this.isClear(x, z, 1)) continue;
         const sc = 0.45 + r() * 0.8;
         bushes.push({ x, y: this.H(x, z) + sc * 0.25, z, ry: r() * 6, sx: sc * 1.3, sy: sc * 0.85, sz: sc * 1.3, c: greens[(r() * greens.length) | 0] });
       }
-      inst(blob, leafMat, bushes, true, 360);
+      inst(blob, leafMat, bushes, this.q.shadows > 0, this.q.level === 'potato' ? 200 : 360);
     }
     if (!winter && terr !== 'city') {
       // unlit so both sides of each blade read the same; tinted to sit with the lit ground
       const gmat = new THREE.MeshBasicMaterial({ map: M.grassTexture(), alphaTest: 0.45, side: THREE.DoubleSide, color: terr === 'forest' ? 0x6e745c : 0x8c9472 });
       const tufts = [];
-      const N = Math.round((terr === 'town' ? 3000 : 7000) * SZ * 1.3);
+      const N = Math.round((terr === 'town' ? 3000 : 7000) * SZ * 1.3 * this.q.clutter);
       for (let i = 0; i < N * 2 && tufts.length < N; i++) {
         const x = (r() - 0.5) * 250 * SZ, z = (r() - 0.5) * 250 * SZ;
         if (this.water && z - this.waterOffset() > 18) continue;
@@ -1340,7 +1344,7 @@ export class World {
         const sc = 0.7 + r() * 0.9;
         tufts.push({ x, y: this.H(x, z) - 0.03, z, ry: r() * 6, sx: sc, sy: sc * (0.8 + r() * 0.6), sz: sc });
       }
-      inst(M.grassGeometry(), gmat, tufts, false, 140);
+      inst(M.grassGeometry(), gmat, tufts, false, this.q.level === 'potato' ? 70 : this.q.level === 'low' ? 100 : 140);
     }
     this._buildClutterMeshes(inst, mats);
     if (this.assets) this._buildAssetMeshes();

@@ -42,8 +42,12 @@ export class Mission extends Battle {
     this.kit = cfg.kit || {};
     this.support = { art: this.kit.radio ? 2 : 0, air: 0 };
 
+    // army size setting: scales every force in the sector, not just the director's squads
+    const S = this.armyScale = clamp((cfg.botCap || 28) / 28, 0.45, 1.6);
+    const sz = (n, min = 2) => Math.max(min, Math.round(n * S));
+    this._sz = sz;
     // --- German garrison: every strongpoint, asset and site is held ---
-    const strength = clamp(cfg.garrison / 40, 0.6, 1.6);
+    const strength = clamp(cfg.garrison / 40, 0.6, 1.6) * S;
     const gsize = (base) => Math.max(2, Math.round(base * strength));
     let k = 0;
     const DEF = w.sites.defend;
@@ -103,7 +107,7 @@ export class Mission extends Battle {
     if (DEF) {
       const dc = cfg.defense || { attackers: 40, defenders: 20 };
       const sq = this._squad('allies', { role: 'guard', obj: DEF.nav.idx });
-      const nd = clamp(Math.round(dc.defenders * 0.7), 10, 18);
+      const nd = sz(clamp(Math.round(dc.defenders * 0.7), 10, 18), 6);
       for (let i = 0; i < nd; i++) { const b = this._bot('allies', MIX[i % 6], sq, DEF.x, DEF.z, DEF.r * 0.6); b.alert = true; if (i < 3) b.atRounds = 2; } // a bazooka team on the line
       // MG nests: a gun team in each, and they stay at their gun
       for (const n of DEF.nests || []) {
@@ -121,7 +125,7 @@ export class Mission extends Battle {
       this.def0 = { ...(this.def0 || {}), main: sq };
       this.stealth = false; this.reserve = 0;
       const waves = clamp(Math.round(dc.attackers / 8), 4, 7);
-      this.def = { site: DEF, n: waves, size: clamp(Math.round(8 + dc.attackers / 6), 10, 16), sent: 0, next: 75, squads: [], won: false, lost: false, lastWaveT: 0, sapT: 0 };
+      this.def = { site: DEF, n: waves, size: sz(clamp(Math.round(8 + dc.attackers / 6), 10, 16), 6), sent: 0, next: 75, squads: [], won: false, lost: false, lastWaveT: 0, sapT: 0 };
       this.def.obj = { team: 'axis', target: DEF, label: 'overrun', held: 0, done: false, w: 0.3 };
       this.aiObjectives.push(this.def.obj);
     }
@@ -141,7 +145,7 @@ export class Mission extends Battle {
       targets.forEach((t, i) => {
         const sq = this._squad('allies', { role: 'assault', obj: t.nav.idx });
         const sx = clamp(t.x + (Math.random() - 0.5) * 200, -HALF + 40, HALF - 40);
-        for (let j = 0; j < 8; j++) { const b = this._bot('allies', MIX[j % 6], sq, sx, HALF - 30, 8); b.yaw = Math.PI; }
+        for (let j = 0; j < sz(8, 4); j++) { const b = this._bot('allies', MIX[j % 6], sq, sx, HALF - 30, 8); b.yaw = Math.PI; }
         if (i === 0 && Math.random() < 0.6) { const v = this.spawnVehicle('sherman', sx + 10, HALF - 36, Math.PI, { x: t.x, z: t.z, r: 25 }); v.maxSpeed = 3.2; } // a Sherman goes in with the first platoon
         this.aiObjectives.push({ team: 'allies', target: t, label: 'assault', held: 0, done: false, squad: sq });
       });
@@ -150,7 +154,7 @@ export class Mission extends Battle {
       // German counterattack heading for the Allied side of the sector
       const goal = w.wpAllies[0];
       const sq = this._squad('axis', { role: 'assault', obj: goal.idx });
-      for (let j = 0; j < 10; j++) this._bot('axis', MIX[j % 6], sq, goal.x + (Math.random() - 0.5) * 160, -HALF + 40, 10);
+      for (let j = 0; j < sz(10, 5); j++) this._bot('axis', MIX[j % 6], sq, goal.x + (Math.random() - 0.5) * 160, -HALF + 40, 10);
       sq.members.forEach((b) => (b.alert = true));
       if (Math.random() < 0.6) { const v = this.spawnVehicle('panzer4', goal.x + 15, -HALF + 36, 0, { x: goal.x, z: goal.z, r: 25 }); v.maxSpeed = 3.2; }
       this.aiObjectives.push({ team: 'axis', target: goal, label: 'counterattack', held: 0, done: false, squad: sq });
@@ -208,7 +212,7 @@ export class Mission extends Battle {
       const x = clamp(x0 + o + (Math.random() - 0.5) * 10, -HALF + 20, HALF - 20);
       const boat = this._boat(x, HALF - 8 - Math.random() * 6);
       if (o === 0) { L.mine = boat; boat.zStop = 401; boat.speed = 4.2; for (let i = 0; i < 6; i++) this._boatRider(boat, 8 + i); continue; }
-      for (let i = 0; i < 7; i++) this._boatRider(boat, i);
+      for (let i = 0; i < this._sz(7, 4); i++) this._boatRider(boat, i);
     }
     this.combatants = [...this.bots, this.player];
   }
@@ -306,7 +310,7 @@ export class Mission extends Battle {
         for (let k = 0; k < 2; k++) {
           const x = clamp(this.world.insert.x + (Math.random() - 0.5) * 360, -HALF + 20, HALF - 20);
           const bt = this._boat(x, HALF - 8);
-          for (let i = 0; i < 8; i++) this._boatRider(bt, i);
+          for (let i = 0; i < this._sz(8, 4); i++) this._boatRider(bt, i);
         }
         this.combatants = [...this.bots, this.player];
         if (this.cb.onNews) this.cb.onNews('More landing craft are coming in to the beach', 'good');
@@ -854,7 +858,7 @@ export class Mission extends Battle {
     this.frameN = (this.frameN || 0) + 1;
     for (const b of this.bots) {
       if (b.retired) continue;
-      const far = Math.hypot(b.pos.x - c.x, b.pos.z - c.z) > FAR;
+      const far = Math.hypot(b.pos.x - c.x, b.pos.z - c.z) > (this.q ? this.q.soldierDist : FAR);
       if (b.alive) b.model.visible = !far && !b.hidden;
       if (!far) b.update(dt);
       else if ((this.frameN + (b.rosterIdx || b.pos.x | 0)) % 3 === 0) b.update(Math.min(0.15, dt * 3));

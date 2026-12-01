@@ -140,7 +140,9 @@ export class HUD {
     this.feed = this.feed.filter((k) => k.t > 0);
     const kf = this.feed.map((k) => `<div style="opacity:${Math.min(1, k.t)}">${k.html}</div>`).join('');
     if (kf !== this._kf) { this.$('#killfeed').innerHTML = kf; this._kf = kf; }
-    this._minimap();
+    // the minimap is a canvas redraw: ten times a second is plenty
+    this.mapT = (this.mapT || 0) - dt;
+    if (this.mapT <= 0) { this.mapT = 0.1; this._minimap(); }
     if (b.keys.Tab) this._scoreboard(); else this.$('#scoreboard').style.display = 'none';
   }
 

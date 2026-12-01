@@ -1,5 +1,6 @@
 // First-person battle: scene setup, teams, flags, commanders, combat resolution.
 import * as THREE from 'three';
+import { gfx } from './gfx.js';
 import { World, HALF } from './world.js';
 import './sector.js';
 import './nav.js';
@@ -151,7 +152,8 @@ export class Battle {
     if (cfg.weather === 'snow') { sky.set(0xb4bcc4); sunI = 1.0; hemiI = 2.0; }
     if (tod === 'dusk' || tod === 'dawn') { sky.lerp(new THREE.Color(0xd08a5a), 0.45); sun.set(0xffb070); sunI *= 0.85; hemiI *= 0.85; }
     scene.background = sky;
-    scene.fog = new THREE.FogExp2(sky.getHex(), w.fog);
+    this.q = gfx();
+    scene.fog = new THREE.FogExp2(sky.getHex(), w.fog * this.q.fog);
     this.skyColor = sky;
     const hemi = new THREE.HemisphereLight(sky.clone().lerp(new THREE.Color(0xffffff), 0.35), 0x6b6248, hemiI);
     scene.add(hemi);
@@ -159,8 +161,8 @@ export class Battle {
     const el = tod === 'day' ? 0.9 : 0.35, az = this.rng() * Math.PI * 2;
     this.sunDir = new THREE.Vector3(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el));
     this.sunColor = sun.clone();
-    dir.castShadow = true;
-    dir.shadow.mapSize.set(2048, 2048);
+    dir.castShadow = this.q.shadows > 0;
+    if (this.q.shadows) dir.shadow.mapSize.set(this.q.shadows, this.q.shadows);
     const sc = dir.shadow.camera; sc.left = -55; sc.right = 55; sc.top = 55; sc.bottom = -55; sc.near = 1; sc.far = 260;
     dir.shadow.bias = -0.0006; dir.shadow.normalBias = 0.03;
     scene.add(dir); scene.add(dir.target);
@@ -204,7 +206,7 @@ export class Battle {
     this.envRT = pmrem.fromScene(envScene, 0.04);
     scene.environment = this.envRT.texture;
     pmrem.dispose();
-    this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 1500);
+    this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, this.q.far);
     scene.add(this.camera);
   }
 
@@ -291,8 +293,10 @@ export class Battle {
     try { const p = el.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
   }
   _setupPost() {
-    const q = localStorage.getItem('rtb.gfx') || 'high';
+    const G = this.q || gfx(), q = G.post === 'full' ? 'high' : G.post === 'bloom' ? 'medium' : 'low';
     this.composer = null;
+    this.renderer.setPixelRatio(Math.min(G.pixelRatio, window.devicePixelRatio || 1));
+    this.renderer.shadowMap.enabled = G.shadows > 0;
     if (q === 'low') return;
     const w = window.innerWidth, h = window.innerHeight;
     const c = new EffectComposer(this.renderer);

@@ -9,6 +9,9 @@ No build step. Rendering uses [three.js](https://threejs.org) (vendored in `vend
 
 ## Running
 
+**Older PCs:** in Settings, set Graphics to *Very low* (no shadows or post-processing, lower resolution, less grass, shorter view) and Army size to *Small*. Close other programs; on Windows 7 use Chrome 109 or Firefox 115 ESR.
+
+
 **Windows (easiest):** download [`dist/RoadToBerlin44.exe`](dist/RoadToBerlin44.exe) and double-click it. It contains the whole game and opens it in your default browser. Keep its console window open while you play and close it to quit. Windows SmartScreen may warn about an unrecognized app: click *More info*, then *Run anyway*.
 
 To rebuild the executables (Windows, macOS, Linux), run `./build.sh`; it needs Go 1.22+.
@@ -63,7 +66,7 @@ Every new campaign opens with the landing, and you can't skip it. You and your R
   - *Allied:* platoon assaults on German positions (with artillery preparation), holding positions they've taken, engineer teams that blow up German depots and gun sites (which hurts the war effort just like your own demolitions), recon patrols to the German line, forward observers who speed up the Allied guns, and defensive posts when the Germans are the ones attacking. Behind the lines, the occasional OSS-style team goes after an asset.
   - *German:* reinforcement columns that refill bled garrisons, counterattacks to retake lost positions or break into the Allied side, Stosstrupp trench raids, forward observers who direct the German battery onto Allied troops, security patrols and supply parties.
   - *Houses:* both sides send squads to garrison houses near their positions. The men go in through the door, climb the stairs, and each takes a window facing the enemy, where they stay and fight instead of running for cover. Garrisons and defenders holding a position also take nearby windows. For a bigger attack, two platoons coming in from different parts of the line link up at a house first, then go in together.
-  - Positions change hands. Fresh companies arrive every five minutes, and the **Soldiers per side** setting caps how many mobile troops each side has in the field at once (on top of the garrisons). Everything they win or lose moves the strategic battle.
+  - Positions change hands. Fresh companies arrive every five minutes, and the **Army size** setting scales every force in a battle: garrisons, patrols, defenders, assault waves, landing craft and the director's squads (Small is about half the soldiers of Normal, for older PCs). Everything they win or lose moves the strategic battle.
 - **The squad:** you plus four named Rangers who gain experience (Green → Regular → Veteran → Elite). They hold fire while undetected and follow or hold on command. They follow you into buildings and up the stairs, and if you give the hold order inside a house, each one takes a window. The fallen are replaced weekly. If you go down, you take over a surviving Ranger.
 - **Points and the Quartermaster:** scoped M1903A4 Springfield, M1A1 Bazooka, SCR-300 radio (artillery), extra demolitions, medical kit, veteran replacements, Ranger school training.
 - **Career:** promotions from 2nd Lt. to Lt. Col., medals (Purple Heart, Bronze Star, Silver Star, Distinguished Service Cross, Presidential Unit Citation) and a logbook.
