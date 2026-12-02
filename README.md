@@ -31,6 +31,7 @@ python3 -m http.server 8000
 - Weekly: reinforcements and supplies, new enemy assets, weather (which follows the seasons and grounds air support), and random events.
 - The **Allied AI** brings up reserves, reinforces the line and launches combined offensives. It keeps garrisons behind and buys artillery and air support.
 - The **German AI** shifts reserves to threatened sectors, fortifies, and counterattacks weak spots. A winter counteroffensive comes in December 1944.
+- **Major offensive** (1,500 career points, one every 21 days): select a German front-line sector and request it. Every neighbouring Allied sector attacks together with 40 fresh troops from the reserve, 3 artillery batteries and air support at no supply cost, and +15% in the fight; if it breaks through, it rolls on into the weakest next sector.
 - Supply comes from England and captured ports; cut-off sectors wither (−10% troops a week, attacks at 75%, no reinforcements). The top bar shows the Allied supply stockpile and weekly income, and the **Allied logistics** panel lists where income comes from, what the commander spends it on (artillery and air support for offensives) and which sectors are cut off; each sector's card shows its supply line. Liberating the whole Paris province, or taking the port of Antwerp, changes the balance.
 - Left alone, the front usually wins, though it sometimes stalls or collapses. Ranger operations tip the sectors you hit.
 

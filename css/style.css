@@ -79,6 +79,8 @@ select { background: #2c2920; color: var(--paper); border: 1px solid var(--line)
 .card { background: rgba(233,223,196,0.05); border: 1px solid var(--line); border-radius: 3px; padding: 10px 12px; margin-bottom: 10px; }
 .card h2 { margin: 0 0 8px; font-size: 20px; }
 .card h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.15em; color: var(--gold); display: flex; justify-content: space-between; }
+.pushbox { margin-top: 10px; padding: 8px 10px; border: 1px solid rgba(120,160,230,0.45); background: rgba(70,110,180,0.12); border-radius: 3px; }
+.pushbox > small { display: block; margin: 4px 0 6px; line-height: 1.35; }
 .card h4 { margin: 10px 0 4px; font-size: 12px; color: #b8ab8c; font-weight: normal; text-transform: uppercase; letter-spacing: 0.1em; }
 .card .help { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: #cbbd9a; }
 .card label { display: block; font-size: 13px; margin: 8px 0; }

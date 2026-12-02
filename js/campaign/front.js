@@ -23,7 +23,7 @@ export function alliedIncome(s, sup = C.computeSupply(s)) {
   return { mp: 34 + Math.round(val * 0.75), sup: Math.round(32 + ports * 6 + val), ports, val };
 }
 
-function launch(s, o, attacker) {
+function launch(s, o, attacker, quiet = false) {
   const b = {
     id: s.nextBattleId++, attacker, from: o.from, to: o.to, sources: o.sources || [[o.from, o.troops]],
     att: o.troops, att0: o.troops, def0: s.regions[o.to].troops, art: o.art || 0, air: o.air || 0,
@@ -35,6 +35,7 @@ function launch(s, o, attacker) {
   const a = REGIONS[b.from].name, t = REGIONS[b.to].name;
   const support = [b.art ? `${b.art} artillery batter${b.art > 1 ? 'ies' : 'y'}` : '', b.air ? 'air support' : ''].filter(Boolean).join(' and ');
   const cost = b.art * C.ART_COST + b.air * C.AIR_COST;
+  if (quiet) return b;
   if (attacker === 'allies') C.log(s, `Allied offensive begins: ${a} ➜ ${t} (${b.att} troops${support ? `, ${support}: −${cost} supplies` : ''}).`, 'info', [b.from, b.to]);
   else C.log(s, `German counterattack on ${t} from ${a} (${b.att} troops)${b.forewarned ? ' — our defenders were forewarned' : ''}!`, 'bad', [b.from, b.to]);
   return b;
@@ -50,6 +51,7 @@ function round(s, b, sup) {
   let defSup = 1 + 0.08 * (allied ? (mt && mt.artCut ? 0 : b.enemyArt) : b.art);
   let effFort = Math.max(0, reg.fort - 0.5 * (allied ? b.art : b.enemyArt));
   let bias = b.bias || 0;
+  if (allied && b.major) bias += 0.15; // a major offensive: concentrated forces and fire plan
   if (allied && mt) { if (mt.defMult) bias += 0.18; if (mt.airFree && airOk) bias += 0.2; if (mt.primary) bias += 0.08; if (mt.recon) bias += 0.25; }
   if (!allied && b.forewarned) bias -= 0.15; // the defenders knew it was coming (captured documents)
   if (!allied && mf) { if (mf.artCut) attSup = 1; if (mf.defMult) bias -= 0.15; if (mf.noAttack) bias -= 0.3; }
@@ -84,6 +86,7 @@ function finish(s, b, attackerWon) {
     C.onSectorChange(s, b.to, att);
     if (att === 'allies') C.onAlliedCapture(s, b.to);
     delete s.assets[b.to];
+    if (b.major) exploit(s, b);
   } else {
     const srcs = b.sources.filter(([i]) => s.regions[i].owner === att);
     const tot = srcs.reduce((a, [, n]) => a + n, 0) || 1;
@@ -92,6 +95,64 @@ function finish(s, b, attackerWon) {
     else { s.stats.won++; C.log(s, `The German attack on ${name} has been beaten off.`, 'good', [b.to, b.from]); }
   }
   b.over = true; b.won = attackerWon;
+}
+
+// ---------- major offensive (requested by the player with career points) ----------
+export const PUSH_COST = 1500, PUSH_RESERVE = 40, PUSH_COOLDOWN = 21;
+
+// Why a major offensive can't be launched against sector `to` right now (null = it can).
+export function pushBlocked(s, to) {
+  if (s.phase === 'over') return 'The campaign is over.';
+  if (s.landing && s.landing.pending) return 'Not before the landing.';
+  if (s.regions[to].owner !== 'axis') return 'Pick a German-held sector.';
+  if ((s.pushReady || 0) > s.day) return `Allied command can mount the next one in ${s.pushReady - s.day} days.`;
+  if (s.battles.some((b) => b.to === to || b.from === to)) return 'There is already fighting in that sector.';
+  const sup = C.computeSupply(s);
+  const srcs = getGeo().adj[to].filter((i) => s.regions[i].owner === 'allies' && (sup[i] || REGIONS[i].hq));
+  if (!srcs.length) return 'It must border an Allied sector that is in supply.';
+  if ((s.points || 0) < PUSH_COST) return `Needs ${PUSH_COST} points (you have ${s.points || 0}).`;
+  return null;
+}
+
+export function requestPush(s, to) {
+  const why = pushBlocked(s, to);
+  if (why) return why;
+  const g = getGeo(), sup = C.computeSupply(s);
+  // every neighbouring Allied sector joins in, keeping a third of its garrison back
+  const sources = [];
+  let troops = 0;
+  const land = g.adj[to].some((i) => s.regions[i].owner === 'allies' && sup[i] && !REGIONS[i].hq && s.regions[i].troops > 3);
+  for (const i of g.adj[to]) {
+    if (s.regions[i].owner !== 'allies' || !(sup[i] || REGIONS[i].hq)) continue;
+    if (REGIONS[i].hq && land) continue; // attack overland when we can; England only for a landing
+    const n = REGIONS[i].hq ? Math.min(30, Math.floor(s.regions[i].troops / 2)) : Math.max(0, s.regions[i].troops - Math.max(3, Math.ceil(s.regions[i].troops / 3)));
+    if (n <= 0) continue;
+    s.regions[i].troops -= n; troops += n; sources.push([i, n]);
+  }
+  const from = (sources.slice().sort((a, b) => b[1] - a[1])[0] || [g.adj[to].find((i) => s.regions[i].owner === 'allies')])[0];
+  s.points -= PUSH_COST;
+  s.pushReady = s.day + PUSH_COOLDOWN;
+  const air = WEATHER[s.weather].air ? 2 : 0;
+  const b = launch(s, { from, to, troops: troops + PUSH_RESERVE, sources, art: 3, air }, 'allies', true);
+  b.major = true;
+  C.log(s, `MAJOR OFFENSIVE on ${REGIONS[to].name}: ${b.att} troops (${PUSH_RESERVE} fresh from the reserve), 3 artillery batteries${air ? ' and air support' : ' (air grounded by weather)'}. If it breaks through, it will roll on.`, 'good');
+  C.saveCampaign(s);
+  return null;
+}
+
+// a successful major offensive rolls on into the weakest neighbouring German sector
+function exploit(s, b) {
+  const g = getGeo();
+  const reg = s.regions[b.to];
+  const busy = busySet(s);
+  const next = g.adj[b.to].filter((j) => s.regions[j].owner === 'axis' && !busy.has(j))
+    .sort((x, y) => s.regions[x].troops * (1 + 0.12 * s.regions[x].fort) - s.regions[y].troops * (1 + 0.12 * s.regions[y].fort))[0];
+  const n = Math.floor(reg.troops * 0.5);
+  if (next === undefined || n < 8) { C.log(s, `The major offensive has taken ${REGIONS[b.to].name} and halts to regroup.`, 'good'); return; }
+  reg.troops -= n;
+  const nb = launch(s, { from: b.to, to: next, troops: n, sources: [[b.to, n]], art: 1, air: 0 }, 'allies', true);
+  nb.exploit = true;
+  C.log(s, `BREAKTHROUGH: the offensive rolls on from ${REGIONS[b.to].name} into ${REGIONS[next].name} (${n} troops).`, 'good');
 }
 
 function weekly(s) {

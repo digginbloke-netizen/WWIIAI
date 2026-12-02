@@ -205,7 +205,8 @@ export class MapView {
     for (const o of state.orders) arrow(o.from, o.to, 'rgba(40,90,170,0.9)');
     for (const b of state.battles) {
       if (b.resolved) continue;
-      arrow(b.from, b.to, b.attacker === 'allies' ? 'rgba(40,90,170,0.9)' : 'rgba(170,30,30,0.9)', 3, true);
+      if (b.major) arrow(b.from, b.to, 'rgba(70,130,230,0.95)', 7, false);
+      else arrow(b.from, b.to, b.attacker === 'allies' ? 'rgba(40,90,170,0.9)' : 'rgba(170,30,30,0.9)', b.exploit ? 5 : 3, !b.exploit);
     }
     // German attacks exposed by captured documents: amber, pulsing, with a warning sign on the target
     for (const p of state.axisPending || []) {

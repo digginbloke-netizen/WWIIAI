@@ -97,7 +97,7 @@ export class CampaignUI {
     if (!ops.length) return '<p class="muted">No battles in progress.</p>';
     return ops.map((b) => {
       const p = F.battleProgress(s, b);
-      return `<div class="op ${b.attacker === 'allies' ? 'ally' : 'axis'}">${b.attacker === 'allies' ? '▲ Allied offensive' : '▼ German attack'}: ${esc(REGIONS[b.from].name)} ➜ <b>${esc(REGIONS[b.to].name)}</b> <small>day ${p.days + 1} · ${b.att} vs ${s.regions[b.to].troops}</small>
+      return `<div class="op ${b.attacker === 'allies' ? 'ally' : 'axis'}">${b.major ? '▲▲ MAJOR OFFENSIVE' : b.exploit ? '▲ Breakthrough' : b.attacker === 'allies' ? '▲ Allied offensive' : '▼ German attack'}: ${esc(REGIONS[b.from].name)} ➜ <b>${esc(REGIONS[b.to].name)}</b> <small>day ${p.days + 1} · ${b.att} vs ${s.regions[b.to].troops}</small>
         <div class="bprog"><small>att</small><i class="a" style="width:${Math.round(p.att * 60)}px"></i><small>def</small><i class="d" style="width:${Math.round(p.def * 60)}px"></i></div></div>`;
     }).join('');
   }
@@ -137,6 +137,7 @@ export class CampaignUI {
         <div class="kv"><span>Fortification</span><b>${'■'.repeat(st.fort)}${'□'.repeat(3 - st.fort)}</b></div>
         ${strat.map((t) => `<div class="kv"><span>${O.STRAT_TYPES[t.type].label}</span><b class="${t.status === 'ok' ? '' : 'good'}">${t.status === 'ok' ? 'operating' : `destroyed (repair in ${t.repairDay - s.day} d)`}</b></div>`).join('')}
         ${(s.assets[i] || []).length ? `<div class="kv"><span>Known enemy assets</span><b>${s.assets[i].map((a) => ASSET_TYPES[a.type].label).join(', ')}</b></div>` : ''}
+        ${!ally && !r.hq ? this._pushBox(i) : ''}
         <h3 style="margin-top:10px">Fighting in this sector</h3>${this._opsList((b) => b.to === i || b.from === i)}</div>`);
     }
     // logistics: where supplies come from and what is cut off
@@ -160,9 +161,23 @@ export class CampaignUI {
     el.innerHTML = parts.join('');
     el.querySelectorAll('[data-mission]').forEach((b) => b.onclick = () => { audio.ui(); this.app.briefMission(+b.dataset.mission); });
     el.querySelectorAll('[data-sel]').forEach((a) => a.onclick = (e) => { e.preventDefault(); this.view.selected = +a.dataset.sel; this.select(+a.dataset.sel); });
+    el.querySelectorAll('[data-act=push]').forEach((b) => b.onclick = () => {
+      const i = this.sel;
+      if (!confirm(`Spend ${F.PUSH_COST} points on a major offensive against ${REGIONS[i].name}?`)) return;
+      const err = F.requestPush(s, i);
+      if (err) this.toast(err); else { audio.ui(); this.toast(`Major offensive on ${REGIONS[i].name} launched!`); }
+      this.refresh();
+    });
     el.querySelectorAll('[data-act=shop]').forEach((b) => b.onclick = (e) => { e.preventDefault(); this.showShop(); });
     el.querySelectorAll('[data-act=base]').forEach((b) => b.onclick = (e) => { e.preventDefault(); audio.ui(); s.squadSector = this.sel; C.log(s, `The Ranger company moves to ${REGIONS[this.sel].name}.`, 'info'); C.saveCampaign(s); this.refresh(); });
     el.querySelectorAll('[data-act=record]').forEach((b) => b.onclick = (e) => { e.preventDefault(); this.showRecord(); });
+  }
+
+  _pushBox(i) {
+    const s = this.state, why = F.pushBlocked(s, i);
+    return `<div class="pushbox"><b>Major offensive</b> <small class="muted">${F.PUSH_COST} pts</small>
+      <small>Every neighbouring Allied sector attacks together, with ${F.PUSH_RESERVE} fresh troops from the reserve, 3 artillery batteries and air support (no supply cost) and +15% in the fight. If it breaks through, it rolls on into the next sector. One every ${F.PUSH_COOLDOWN} days.</small>
+      <div class="row"><button class="sm ${why ? '' : 'primary'}" data-act="push" ${why ? 'disabled' : ''}>Request major offensive</button>${why ? ` <small class="muted">${esc(why)}</small>` : ''}</div></div>`;
   }
 
   _supplyRow(i) {
@@ -200,6 +215,7 @@ export class CampaignUI {
     el.style.display = 'flex';
     const render = () => {
       el.innerHTML = `<div class="modal"><h2>Quartermaster <small>${s.points} points available</small></h2>
+        <p class="muted">Points can also buy a <b>major offensive</b> (${F.PUSH_COST} pts): select a German sector on the front line on the map.</p>
         ${O.SHOP.map((it) => {
           const owned = it.key === 'training' ? s.kit.training >= 3 : s.kit[it.key];
           const cost = it.key === 'training' && s.kit.training < 3 ? O.shopCost(s, it) : it.cost;
