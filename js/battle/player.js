@@ -250,6 +250,7 @@ export class Player {
     const fl = this.vm.userData.flash; fl.visible = true; fl.rotation.z = Math.random() * 3;
     this.light.intensity = 25;
     audio.gunshot(w.sound, 0, 0);
+    if (this.mag === 0 && w.sound === 'rifle') audio.ping();
     if (this.mag === 0 && this.ammo > 0 && !w.auto) setTimeout(() => this.alive && this.startReload(), 250);
   }
 

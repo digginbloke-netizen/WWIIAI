@@ -74,8 +74,9 @@ class AudioSys {
 
   // kind: 'rifle'|'smg'|'lmg'|'bolt'; dist in meters; pan -1..1
   gunshot(kind, dist = 0, pan = 0) {
-    if (!this._voice()) return;
     const near = dist < 2;
+    // the player's own shot always plays; only distant gunfire is voice-limited
+    if (near ? !this.ctx : !this._voice()) return;
     const vol = near ? 0.9 : Math.min(0.7, 18 / (dist + 12));
     if (vol < 0.02) return;
     const out = this._out(vol, pan);
@@ -84,6 +85,17 @@ class AudioSys {
     this._noiseBurst(out, { f: base * (1 - far * 0.6), q: 0.7, decay: (kind === 'bolt' ? 0.32 : kind === 'smg' ? 0.11 : 0.2) + far * 0.3, gain: 1 });
     this._noiseBurst(out, { f: 300, type: 'lowpass', q: 0.5, decay: 0.25 + far * 0.4, gain: 0.8, buf: this.brown });
     if (near) this._thump(out, 160, 50, 0.12, 0.6);
+  }
+  // M1 Garand en-bloc clip ejecting after the last round
+  ping() {
+    if (!this.ctx) return;
+    const out = this._out(0.22, 0.15);
+    const c = this.ctx, t = c.currentTime + 0.06;
+    [[2650, 1], [4120, 0.5], [6300, 0.25]].forEach(([f, a]) => {
+      const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = f;
+      const g = c.createGain(); g.gain.setValueAtTime(0.0001, c.currentTime); g.gain.setValueAtTime(a, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+      o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.5);
+    });
   }
   explosion(dist = 0, pan = 0, big = false) {
     if (!this.ctx) return;
