@@ -200,6 +200,10 @@ export class Battle {
         }`,
     }));
     dome.material.uniforms.sunDir.value.copy(this.sunDir);
+    // keep the dome inside the camera's far plane (short view distances on low settings would cut a
+    // hole in the middle of the sky); drawn first and behind everything
+    dome.scale.setScalar(Math.min(1, this.q.far * 0.9 / 900));
+    dome.renderOrder = -1; dome.material.depthTest = false; dome.frustumCulled = false;
     scene.add(dome); this.dome = dome;
     // image-based reflections for metal (weapons) from the sky
     const envScene = new THREE.Scene(); envScene.add(new THREE.Mesh(dome.geometry, dome.material));
