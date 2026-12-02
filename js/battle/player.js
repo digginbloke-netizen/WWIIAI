@@ -251,6 +251,13 @@ export class Player {
     this.light.intensity = 25;
     audio.gunshot(w.sound, 0, 0);
     if (this.mag === 0 && w.sound === 'rifle') audio.ping();
+    if (!audio.ok()) {
+      audio.init();
+      if (!this._sndWarned && b.hud) {
+        this._sndWarned = true;
+        setTimeout(() => { if (!audio.ok()) b.hud.message('NO SOUND: the browser is blocking audio for this page.<br>Click the speaker icon in the address bar and allow audio, or press Esc and click the page.', 6); }, 400);
+      }
+    }
     if (this.mag === 0 && this.ammo > 0 && !w.auto) setTimeout(() => this.alive && this.startReload(), 250);
   }
 

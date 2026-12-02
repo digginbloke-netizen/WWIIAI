@@ -9,10 +9,15 @@ class AudioSys {
     this.lastReset = 0;
   }
   init() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    if (this.ctx) { this._wake(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     this.ctx = new AC();
+    // Firefox (and Chrome) can leave the context suspended if it was created outside a gesture it
+    // counts, or suspend it later (pointer lock, tab switch): resume it on every click / key press.
+    const wake = () => this._wake();
+    for (const ev of ['pointerdown', 'mousedown', 'keydown', 'touchstart']) window.addEventListener(ev, wake, true);
+    document.addEventListener('visibilitychange', wake);
     this.master = this.ctx.createGain();
     this.master.gain.value = this.volume;
     const comp = this.ctx.createDynamicsCompressor();
@@ -27,11 +32,15 @@ class AudioSys {
     const b = this.brown.getChannelData(0); let last = 0;
     for (let i = 0; i < len; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; b[i] = last * 3.5; }
   }
+  _wake() {
+    if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') { try { this.ctx.resume(); } catch (e) {} }
+  }
+  ok() { return !!(this.ctx && this.ctx.state === 'running'); }
   setVolume(v) { this.volume = v; if (this.master) this.master.gain.value = v; }
 
   _voice() {
     if (!this.ctx) return false;
-    const t = this.ctx.currentTime;
+    const t = performance.now() / 1000;
     if (t - this.lastReset > 0.05) { this.lastReset = t; this.recent = 0; }
     if (this.recent > 6) return false;
     this.recent++;
