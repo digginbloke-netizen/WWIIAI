@@ -48,6 +48,7 @@
     <div class="stat"><span>Weather</span><b id="tWeather"></b></div>
     <div class="stat"><span>Allied strength</span><b id="tMp"></b></div>
     <div class="stat"><span>German strength</span><b id="tSup"></b></div>
+    <div class="stat" id="tSupplyStat" title="Allied supply stockpile. Spent automatically by the Allied commander: artillery for an offensive (15 per battery) and air support (25). Income arrives every week from England, each port you hold and every sector in supply."><span>Allied supplies</span><b id="tSupply"></b></div>
     <div class="stat"><span>Held</span><b id="tHeld"></b></div>
     <div class="grow"></div>
     <button id="menuBtn">Menu</button>
@@ -55,7 +56,7 @@
   </header>
   <main id="cmain">
     <div id="mapwrap"><canvas id="map"></canvas>
-      <div id="legend"><span class="sw ally"></span>Allied <span class="sw axis"></span>German <span class="sw sup"></span>Cut off · <b style="color:#ee8f84">red</b> = Ranger targets · ▤ bocage ▣ town ▦ city ♣ forest ▲ hills ≈ coast ⚓ port</div>
+      <div id="legend"><span class="sw ally"></span>Allied <span class="sw axis"></span>German <span class="sw sup"></span>Cut off from supply · <b style="color:#e8b04a">⚠</b> expected German attack (intel) · <b style="color:#ee8f84">red</b> = Ranger targets · ▤ bocage ▣ town ▦ city ♣ forest ▲ hills ≈ coast ⚓ port</div>
     </div>
     <aside id="sidecol"><div id="side"></div><div id="logwrap"><h3>War diary</h3><div id="log"></div></div></aside>
   </main>

@@ -13,20 +13,30 @@ export const EFFECT_DAYS = 45;
 const LAST_DAY = 56 * 7; // summer 1945
 
 const mods = (s, i) => { const m = s.mods[i]; return m && m.until > s.day ? m : null; };
-const busySet = (s) => { const b = new Set(); for (const x of s.battles) { b.add(x.from); b.add(x.to); } return b; };
+const busySet = (s) => { const b = new Set(); for (const x of [...s.battles, ...(s.axisPending || [])]) { b.add(x.from); b.add(x.to); } return b; };
+export const INTEL_WARNING = 2; // days of notice captured documents give of a German attack
+
+// Weekly Allied income: a base allotment, +6 supplies per port, and the value of every supplied sector.
+export function alliedIncome(s, sup = C.computeSupply(s)) {
+  let val = 0, ports = 0;
+  REGIONS.forEach((r, i) => { if (s.regions[i].owner === 'allies' && sup[i]) { val += r.value; if (r.port) ports++; } });
+  return { mp: 34 + Math.round(val * 0.75), sup: Math.round(32 + ports * 6 + val), ports, val };
+}
 
 function launch(s, o, attacker) {
   const b = {
     id: s.nextBattleId++, attacker, from: o.from, to: o.to, sources: o.sources || [[o.from, o.troops]],
     att: o.troops, att0: o.troops, def0: s.regions[o.to].troops, art: o.art || 0, air: o.air || 0,
-    day0: s.day, rounds: 0, lossA: 0, lossD: 0, bias: 0,
+    day0: s.day, rounds: 0, lossA: 0, lossD: 0, bias: 0, forewarned: !!o.forewarned,
   };
   // compatibility with mission/briefing code
   b.attTroops = b.att; b.defTroops = b.def0; b.enemyArt = attacker === 'allies' ? (s.regions[o.to].fort >= 2 ? 1 : 0) : (o.art || 0);
   s.battles.push(b);
   const a = REGIONS[b.from].name, t = REGIONS[b.to].name;
-  if (attacker === 'allies') C.log(s, `Allied offensive begins: ${a} ➜ ${t} (${b.att} troops).`, 'info', [b.from, b.to]);
-  else C.log(s, `German counterattack on ${t} from ${a} (${b.att} troops)!`, 'bad', [b.from, b.to]);
+  const support = [b.art ? `${b.art} artillery batter${b.art > 1 ? 'ies' : 'y'}` : '', b.air ? 'air support' : ''].filter(Boolean).join(' and ');
+  const cost = b.art * C.ART_COST + b.air * C.AIR_COST;
+  if (attacker === 'allies') C.log(s, `Allied offensive begins: ${a} ➜ ${t} (${b.att} troops${support ? `, ${support}: −${cost} supplies` : ''}).`, 'info', [b.from, b.to]);
+  else C.log(s, `German counterattack on ${t} from ${a} (${b.att} troops)${b.forewarned ? ' — our defenders were forewarned' : ''}!`, 'bad', [b.from, b.to]);
   return b;
 }
 
@@ -41,7 +51,7 @@ function round(s, b, sup) {
   let effFort = Math.max(0, reg.fort - 0.5 * (allied ? b.art : b.enemyArt));
   let bias = b.bias || 0;
   if (allied && mt) { if (mt.defMult) bias += 0.18; if (mt.airFree && airOk) bias += 0.2; if (mt.primary) bias += 0.08; if (mt.recon) bias += 0.25; }
-  if (!allied && s.intelUntil > s.day) bias -= 0.15; // forewarned by captured documents
+  if (!allied && b.forewarned) bias -= 0.15; // the defenders knew it was coming (captured documents)
   if (!allied && mf) { if (mf.artCut) attSup = 1; if (mf.defMult) bias -= 0.15; if (mf.noAttack) bias -= 0.3; }
   const attP = b.att * (sup[b.from] || REGIONS[b.from].hq ? 1 : 0.75) * attSup;
   const defP = Math.max(1, reg.troops) * tinfo.def * (1 + 0.12 * effFort) * defSup;
@@ -98,9 +108,7 @@ function weekly(s) {
     const mine = PROVINCE_SECTORS[p].filter((j) => s.regions[j].owner === 'allies');
     if (!P.hq && mine.length >= 2 && mine.every((j) => !sup[j])) C.log(s, `Allied forces in ${P.name} are cut off from supply.`, 'bad');
   });
-  let val = 0, ports = 0;
-  REGIONS.forEach((r, i) => { if (s.regions[i].owner === 'allies' && sup[i]) { val += r.value; if (r.port) ports++; } });
-  const mpInc = 34 + Math.round(val * 0.75), supInc = Math.round(32 + ports * 6 + val);
+  const inc = alliedIncome(s, sup), mpInc = inc.mp, supInc = inc.sup;
   s.res.allies.mp += mpInc; s.res.allies.sup += supInc;
   // the German war economy: factories produce, rail yards deliver
   const eco = s.strategic ? O.economy(s) : { factory: 1, railyard: 1, fuelplant: 1 };
@@ -152,8 +160,27 @@ export function frontTick(s) {
     s.orders = [];
     const axisOngoing = s.battles.filter((b) => b.attacker === 'axis').length;
     const fuel = s.ecoFuel ?? 1;
-    if (axisOngoing < (s.flags.winterNow ? 10 : 5) && Math.random() < (s.flags.winterNow ? 0.9 : 0.5) * (0.35 + 0.65 * fuel)) {
-      for (const o of C.axisPlanAttacks(s, busySet(s), s.flags.winterNow ? 3 : 1)) launch(s, o, 'axis');
+    // attacks exposed by captured documents go in on their announced day, if still possible
+    const due = (s.axisPending || []).filter((p) => p.day <= s.day);
+    s.axisPending = (s.axisPending || []).filter((p) => p.day > s.day);
+    for (const p of due) {
+      const busy = s.battles.some((b) => b.to === p.to || b.from === p.from || b.to === p.from);
+      if (s.regions[p.from].owner === 'axis' && s.regions[p.to].owner === 'allies' && !busy) {
+        launch(s, { ...p, forewarned: true }, 'axis'); // its troops were drawn when it was planned
+      } else {
+        if (s.regions[p.from].owner === 'axis') s.regions[p.from].troops = Math.min(C.MAX_TROOPS, s.regions[p.from].troops + p.troops);
+        C.log(s, `INTEL: the expected German attack on ${REGIONS[p.to].name} has been called off.`, 'good');
+      }
+    }
+    const pending = (s.axisPending || []).length;
+    if (axisOngoing + pending < (s.flags.winterNow ? 10 : 5) && Math.random() < (s.flags.winterNow ? 0.9 : 0.5) * (0.35 + 0.65 * fuel)) {
+      for (const o of C.axisPlanAttacks(s, busySet(s), s.flags.winterNow ? 3 : 1)) {
+        if (s.intelUntil > s.day) {
+          // captured plans: we know where and when it is coming
+          (s.axisPending = s.axisPending || []).push({ ...o, day: s.day + INTEL_WARNING });
+          C.log(s, `INTEL: German attack on ${REGIONS[o.to].name} from ${REGIONS[o.from].name} expected in ${INTEL_WARNING} days (about ${o.troops} troops). Reinforcements are on their way.`, 'bad');
+        } else launch(s, o, 'axis');
+      }
     }
   }
   // victory / defeat
@@ -222,7 +249,7 @@ export function finishMission(s, m) {
   const effects = [];
   const r = m.region, reg = s.regions[r];
   s.stats.missions++;
-  if (m.primaryDone) { s.stats.missionsWon++; s.res.allies.mp += 8; effects.push('Primary objective complete: Allied morale rises (+8 manpower).'); }
+  if (m.primaryDone) { s.stats.missionsWon++; s.res.allies.mp += 8; effects.push('Primary objective complete: +8 Allied manpower.'); }
   if (m.kills) {
     s.stats.kills += m.kills;
     if (reg.owner === 'axis') { const l = Math.min(reg.troops - 1, Math.round(m.kills * 0.4)); reg.troops -= l; if (l > 0) effects.push(`${m.kills} enemy soldiers killed (−${l} garrison strength).`); }

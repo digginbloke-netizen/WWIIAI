@@ -31,7 +31,7 @@ python3 -m http.server 8000
 - Weekly: reinforcements and supplies, new enemy assets, weather (which follows the seasons and grounds air support), and random events.
 - The **Allied AI** brings up reserves, reinforces the line and launches combined offensives. It keeps garrisons behind and buys artillery and air support.
 - The **German AI** shifts reserves to threatened sectors, fortifies, and counterattacks weak spots. A winter counteroffensive comes in December 1944.
-- Supply comes from England and captured ports; cut-off sectors wither. Liberating the whole Paris province, or taking the port of Antwerp, changes the balance.
+- Supply comes from England and captured ports; cut-off sectors wither (−10% troops a week, attacks at 75%, no reinforcements). The top bar shows the Allied supply stockpile and weekly income, and the **Allied logistics** panel lists where income comes from, what the commander spends it on (artillery and air support for offensives) and which sectors are cut off; each sector's card shows its supply line. Liberating the whole Paris province, or taking the port of Antwerp, changes the balance.
 - Left alone, the front usually wins, though it sometimes stalls or collapses. Ranger operations tip the sectors you hit.
 
 ## D-Day
@@ -48,8 +48,8 @@ Every new campaign opens with the landing, and you can't skip it. You and your R
 | Strategic raid | Demolish three key points of a factory, rail yard or fuel plant up to five sectors behind the lines | German production, reinforcement flow or attack capacity drops until it's repaired (28 days) |
 | Reconnaissance | Observe three German positions from cover | Next Allied attack on the sector hits much harder; assets revealed |
 | Convoy ambush | Stop a German convoy crossing the sector | Garrison and German stocks drop |
-| Snatch & grab | Kill a staff officer and recover his documents | German attack plans exposed for a month |
-| Rescue | Free captured airmen and bring them out | Allied manpower and morale |
+| Snatch & grab | Kill a staff officer and recover his documents | For 30 days every German attack is flagged on the map 2 days ahead (amber ⚠ arrow), the threatened sector is reinforced and its defenders fight 15% better |
+| Rescue | Free captured airmen and bring them out | +20 Allied manpower |
 | D-Day landing | The opening mission of every campaign: land with the first wave and knock out the bunkers on the bluff | The beach sector falls to the Allies; failure costs the landing force heavily |
 | Defense | Hold an Allied position under German attack: a 200 m line of rifle pits and four crewed MG nests in front of an ammunition dump and a command post. Break four to seven waves, each preceded by a barrage. The Germans attack on a broad front: flank groups go for the MG nests, and sapper teams try to slip round and blow the dump (lose it and the mission fails). Losing the command post costs you artillery support | Hold it and the German attack on the sector fails; lose the position and the sector falls |
 

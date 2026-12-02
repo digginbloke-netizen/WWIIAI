@@ -82,6 +82,27 @@ export function computeSupply(s) {
   return sup;
 }
 
+// Where each sector draws its supply from: the index of the port / England (Allies) or German
+// homeland sector (Axis) at the end of its supply line, or -1 when it is cut off.
+export function supplySources(s) {
+  const geo = getGeo();
+  const src = REGIONS.map(() => -1);
+  const queue = [];
+  REGIONS.forEach((r, i) => {
+    const o = s.regions[i].owner;
+    if ((o === 'allies' && (r.hq || r.port)) || (o === 'axis' && r.homeland)) { src[i] = i; queue.push(i); }
+  });
+  while (queue.length) {
+    const a = queue.shift();
+    for (const b of geo.adj[a]) {
+      if (src[b] >= 0 || s.regions[b].owner !== s.regions[a].owner) continue;
+      if (REGIONS[a].hq || REGIONS[b].hq) continue;
+      src[b] = src[a]; queue.push(b);
+    }
+  }
+  return src;
+}
+
 export function committedFrom(s, i) { return s.orders.filter((o) => o.from === i).reduce((a, o) => a + o.troops, 0); }
 
 export function canAttack(s, from, to) {
@@ -540,6 +561,13 @@ export function alliedAI(s) {
     const t = g.adj[i].filter((j) => s.regions[j].owner === 'allies' && isFront(j)).sort((a, b) => s.regions[a].troops - s.regions[b].troops)[0];
     if (t !== undefined) moveTroops(s, i, t, s.regions[i].troops - 3);
   }
+  // forewarned of a German attack (captured documents): rush reinforcements to the threatened sector
+  for (const p of s.axisPending || []) {
+    if (s.regions[p.to].owner !== 'allies' || !(sup[p.to] || REGIONS[p.to].hq) || p.reinforced) continue;
+    p.reinforced = true;
+    const need = Math.max(0, Math.round(p.troops * 1.1) - s.regions[p.to].troops);
+    for (let k = 0; k < 3 && need > k * 10 && s.res.allies.mp >= 10; k++) reinforce(s, p.to, 10);
+  }
   // reinforce the weakest supplied frontline regions (England counts while it is the jump-off point)
   for (let k = 0; k < 24 && s.res.allies.mp >= 10; k++) {
     const fr = own().filter((i) => isFront(i) && (sup[i] || REGIONS[i].hq)).sort((a, b) => s.regions[a].troops - s.regions[b].troops)[0];
@@ -639,7 +667,7 @@ function applyMission(s, m, effects) {
   }
   if (m.primaryDone) {
     s.stats.missionsWon++; mods.primary = true; s.res.allies.mp += 8;
-    effects.push('Primary objective complete: Allied morale in the sector rises.');
+    effects.push('Primary objective complete: +8 Allied manpower.');
   } else effects.push(m.extracted ? 'Primary objective not completed.' : 'The squad was lost before completing the mission.');
   if (m.kills) {
     const l = Math.min(reg.troops - 1, Math.round(m.kills * 0.4));

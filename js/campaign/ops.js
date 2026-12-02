@@ -96,11 +96,11 @@ function makeMission(s, type, depth) {
   } else if (type === 'capture') {
     const r = pick(near.filter(ok));
     if (r === undefined) return null;
-    m = { region: r, title: 'Seize a staff officer’s documents', desc: 'Reveals German attack plans for a month and disrupts their command in the sector.' };
+    m = { region: r, title: 'Seize a staff officer’s documents', desc: 'For 30 days, every German attack shows on the map 2 days before it starts, reinforcements are rushed in and forewarned defenders fight 15% better. Also disrupts German command in this sector.' };
   } else if (type === 'rescue') {
     const r = pick(near.filter(ok));
     if (r === undefined) return null;
-    m = { region: r, title: 'Free captured airmen', desc: 'Bring downed aircrew home: a morale boost for the whole Allied effort.' };
+    m = { region: r, title: 'Free captured airmen', desc: 'Bring downed aircrew home: +20 Allied manpower.' };
   }
   const days = 14 + Math.floor(Math.random() * 18) + (type === 'raid' ? 10 : 0);
   return { id: s.nextMissionId++, type, ...m, deadline: s.day + days, reward: MISSION_TYPES[type].base + (m.depthBonus || 0) * 35 };
@@ -214,7 +214,7 @@ export function missionOutcome(s, mission, r) {
     }
     if (mission.type === 'capture') {
       s.intelUntil = s.day + 30; mods.defMult = true; mods.noAttack = true;
-      out.push('The documents reveal German attack plans for the next month.');
+      out.push(`The documents expose German plans: for 30 days, every German attack will be flagged on the map 2 days before it starts, and our defenders will be ready for it (+15%). German command in ${name} is disrupted (Allied attacks there +18%, German attacks from it much weaker).`);
     }
     if (mission.type === 'rescue') { s.res.allies.mp += 20; out.push(`${r.rescued} airmen brought home: +20 Allied manpower.`); }
   }

@@ -71,7 +71,7 @@ export class MapView {
             const provEdge = other >= 0 && [gx + 1 < GW ? P[pi + 1] : -2, gy + 1 < GH ? P[pi + GW] : -2, gx > 0 ? P[pi - 1] : -2, gy > 0 ? P[pi - GW] : -2].some((q) => q >= 0 && q !== P[pi]);
             shade = other < 0 ? 0.6 : provEdge ? 0.5 : 0.86; // province borders heavy, sector (grid) borders light
           }
-          if (!supply[id] && !REGIONS[id].hq && ((x + y) % 10 < 2)) shade *= 0.8; // hatch unsupplied
+          if (!supply[id] && !REGIONS[id].hq && ((x + y) % 8 < 3)) shade *= 0.62; // hatch unsupplied
         } else {
           // sea wave texture
           if ((x * 3 + y * 7) % 23 === 0) shade = 1.08;
@@ -206,6 +206,13 @@ export class MapView {
     for (const b of state.battles) {
       if (b.resolved) continue;
       arrow(b.from, b.to, b.attacker === 'allies' ? 'rgba(40,90,170,0.9)' : 'rgba(170,30,30,0.9)', 3, true);
+    }
+    // German attacks exposed by captured documents: amber, pulsing, with a warning sign on the target
+    for (const p of state.axisPending || []) {
+      arrow(p.from, p.to, `rgba(232,176,74,${0.65 + 0.3 * Math.sin(this.t * 5)})`, 4, true);
+      const R = REGIONS[p.to];
+      ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#2a2010'; ctx.fillText('⚠', R.x + 15.5, R.y - 10.5); ctx.fillStyle = '#e8b04a'; ctx.fillText('⚠', R.x + 15, R.y - 11);
     }
 
     // sector counters: compact unit boxes with strength

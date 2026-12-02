@@ -29,7 +29,7 @@ export class CampaignUI {
         const ops = this.sectors.includes(i) ? `<br><span style="color:#ffd04a">Ranger targets: ${n}</span>` : '';
         tip.style.display = 'block';
         tip.style.left = e.clientX + 14 + 'px'; tip.style.top = e.clientY + 10 + 'px';
-        tip.innerHTML = `<b>${esc(r.hq ? r.name : 'Sector ' + r.ref)}</b> <small>${esc(r.provName)}</small><br>${st.owner === 'allies' ? 'Allied' : 'German'} · ${TERRAIN_INFO[r.terrain].label}<br>Troops: ${st.troops}${st.fort ? ' · Fort ' + st.fort : ''}${i === this.state.squadSector ? '<br><span style="color:#ffd04a">★ Your company is here</span>' : ''}${ops}`;
+        tip.innerHTML = `<b>${esc(r.hq ? r.name : 'Sector ' + r.ref)}</b> <small>${esc(r.provName)}</small><br>${st.owner === 'allies' ? 'Allied' : 'German'} · ${TERRAIN_INFO[r.terrain].label}<br>Troops: ${st.troops}${st.fort ? ' · Fort ' + st.fort : ''}${!r.hq && this.supply && !this.supply[i] ? '<br><span style="color:#e07a6a">Cut off from supply</span>' : ''}${(this.state.axisPending || []).some((p) => p.to === i) ? '<br><span style="color:#e8b04a">⚠ German attack expected (intel)</span>' : ''}${i === this.state.squadSector ? '<br><span style="color:#ffd04a">★ Your company is here</span>' : ''}${ops}`;
       } else tip.style.display = 'none';
     });
     cv.addEventListener('mouseleave', () => { this.view.hover = -1; $('#maptip').style.display = 'none'; });
@@ -65,6 +65,7 @@ export class CampaignUI {
   refresh() {
     const s = this.state;
     this.supply = C.computeSupply(s);
+    this.sources = C.supplySources(s);
     this.sectors = C.missionSectors(s);
     $('#tDate').textContent = fmtDate(C.currentDate(s));
     this.updateClock();
@@ -76,6 +77,8 @@ export class CampaignUI {
     const held = REGIONS.filter((r, i) => !r.hq && s.regions[i].owner === 'allies').length;
     const provs = PROVINCES.filter((P, p) => !P.hq && PROVINCE_SECTORS[p].every((j) => s.regions[j].owner === 'allies')).length;
     $('#tHeld').textContent = `${held}/${REGIONS.length - 1} · ${provs}/${PROVINCES.length - 1} prov.`;
+    const inc = F.alliedIncome(s, this.supply);
+    $('#tSupply').textContent = `${s.res.allies.sup} (+${inc.sup}/wk)`;
     $('#endTurn').disabled = s.phase === 'over';
     $('#endTurn').textContent = this.app.frontPaused ? '▶ Resume front' : '❚❚ Pause front';
     this.renderSide();
@@ -130,11 +133,14 @@ export class CampaignUI {
         <div class="kv"><span>Control</span><b class="${ally ? 'ally' : 'axis'}">${ally ? 'Allied' : 'German'}</b></div>
         <div class="kv"><span>Terrain</span><b>${TERRAIN_INFO[r.terrain].label}</b></div>
         <div class="kv"><span>Garrison</span><b>${st.troops}</b></div>
+        ${r.hq ? '' : this._supplyRow(i)}
         <div class="kv"><span>Fortification</span><b>${'■'.repeat(st.fort)}${'□'.repeat(3 - st.fort)}</b></div>
         ${strat.map((t) => `<div class="kv"><span>${O.STRAT_TYPES[t.type].label}</span><b class="${t.status === 'ok' ? '' : 'good'}">${t.status === 'ok' ? 'operating' : `destroyed (repair in ${t.repairDay - s.day} d)`}</b></div>`).join('')}
         ${(s.assets[i] || []).length ? `<div class="kv"><span>Known enemy assets</span><b>${s.assets[i].map((a) => ASSET_TYPES[a.type].label).join(', ')}</b></div>` : ''}
         <h3 style="margin-top:10px">Fighting in this sector</h3>${this._opsList((b) => b.to === i || b.from === i)}</div>`);
     }
+    // logistics: where supplies come from and what is cut off
+    parts.push(this._logistics());
     // squad roster with experience
     const rows = s.squad.map((m) => `<span>${esc(m.rank)} ${esc(m.name === 'You' ? 'You (squad leader)' : m.name)} <small class="muted">${CLS[m.cls] || ''}${m.leader ? '' : ' · ' + O.LEVELS[m.level || 0]}</small></span><span class="st-${m.status}">${m.status === 'active' ? 'ready' : m.status.toUpperCase()}</span><span class="muted">${m.kills}k · ${m.missions}m</span>`).join('');
     parts.push(`<div class="card"><h3>Ranger squad</h3><div class="roster">${rows}</div>${(s.fallen || []).length ? `<p class="muted">Fallen: ${s.fallen.map(esc).join(', ')}</p>` : ''}</div>`);
@@ -153,9 +159,40 @@ export class CampaignUI {
       <p class="muted">${others} other battle${others === 1 ? '' : 's'} along the front. You only hear about fighting in your own sector, and about whole provinces.</p></div>`);
     el.innerHTML = parts.join('');
     el.querySelectorAll('[data-mission]').forEach((b) => b.onclick = () => { audio.ui(); this.app.briefMission(+b.dataset.mission); });
+    el.querySelectorAll('[data-sel]').forEach((a) => a.onclick = (e) => { e.preventDefault(); this.view.selected = +a.dataset.sel; this.select(+a.dataset.sel); });
     el.querySelectorAll('[data-act=shop]').forEach((b) => b.onclick = (e) => { e.preventDefault(); this.showShop(); });
     el.querySelectorAll('[data-act=base]').forEach((b) => b.onclick = (e) => { e.preventDefault(); audio.ui(); s.squadSector = this.sel; C.log(s, `The Ranger company moves to ${REGIONS[this.sel].name}.`, 'info'); C.saveCampaign(s); this.refresh(); });
     el.querySelectorAll('[data-act=record]').forEach((b) => b.onclick = (e) => { e.preventDefault(); this.showRecord(); });
+  }
+
+  _supplyRow(i) {
+    const s = this.state, r = REGIONS[i], st = s.regions[i], ally = st.owner === 'allies';
+    const src = (this.sources || [])[i];
+    const nm = (j) => esc(REGIONS[j].hq ? REGIONS[j].name : `${REGIONS[j].name}${REGIONS[j].port ? ' (port)' : ''}`);
+    let line;
+    if (src >= 0) line = `<b class="good">In supply</b><small class="muted"> ${ally ? (src === i ? (r.port ? 'its own port' : 'England') : `via ${nm(src)}`) : 'from Germany'}</small>`;
+    else line = `<b class="bad">CUT OFF</b><small class="muted"> loses 10% of its troops a week, attacks from here at 75% strength${ally ? ', no reinforcements' : ''}</small>`;
+    const worth = ally && src >= 0 ? `<div class="kv"><span>Worth to the Allies</span><b>+${Math.round(r.value + (r.port ? 6 : 0))} supplies, +${Math.round(r.value * 0.75)} manpower a week</b></div>` : '';
+    return `<div class="kv"><span>Supply</span><span>${line}</span></div>${worth}`;
+  }
+
+  _logistics() {
+    const s = this.state, inc = F.alliedIncome(s, this.supply);
+    const cut = (side) => REGIONS.map((r, i) => i).filter((i) => !REGIONS[i].hq && s.regions[i].owner === side && !this.supply[i]);
+    const ac = cut('allies'), xc = cut('axis');
+    const list = (a) => a.slice(0, 6).map((i) => `<a href="#" data-sel="${i}">${esc(REGIONS[i].name)}</a>`).join(', ') + (a.length > 6 ? ` +${a.length - 6} more` : '');
+    const intel = s.intelUntil > s.day;
+    const pend = s.axisPending || [];
+    return `<div class="card"><h3>Allied logistics</h3>
+      <div class="kv"><span>Supply stockpile</span><b>${s.res.allies.sup}</b></div>
+      <div class="kv"><span>Weekly income</span><b>+${inc.sup} supplies · +${inc.mp} manpower</b></div>
+      <p class="muted" style="margin:2px 0 6px">Income: 32 from England, +6 for each of your ${inc.ports} port${inc.ports === 1 ? '' : 's'}, plus the value of every sector in supply (${Math.round(inc.val)}). The Allied commander spends supplies on artillery (15 a battery) and air support (25) for each offensive. Manpower (${s.res.allies.mp} in reserve) becomes reinforcements.</p>
+      <div class="kv"><span>Supply lines</span><span><small>Allied sectors draw supply from England through a port they are connected to; German sectors from Germany. Sectors with no line are cut off: they lose 10% of their troops a week, attack at 75% strength and can't be reinforced.</small></span></div>
+      <div class="kv"><span>Allied sectors cut off</span><b class="${ac.length ? 'bad' : ''}">${ac.length ? list(ac) : 'none'}</b></div>
+      <div class="kv"><span>German sectors cut off</span><b class="${xc.length ? 'good' : ''}">${xc.length ? list(xc) : 'none'}</b></div>
+      ${intel ? `<div class="kv"><span>Captured German plans</span><b class="good">active for ${s.intelUntil - s.day} more days</b></div>
+        ${pend.length ? pend.map((p) => `<div class="kv"><span>⚠ Expected attack</span><b class="bad"><a href="#" data-sel="${p.to}">${esc(REGIONS[p.to].name)}</a> in ${Math.max(0, p.day - s.day)} day${p.day - s.day === 1 ? '' : 's'} · ~${p.troops} troops</b></div>`).join('') : '<p class="muted">No German attacks expected at the moment.</p>'}` : ''}
+    </div>`;
   }
 
   showShop() {
