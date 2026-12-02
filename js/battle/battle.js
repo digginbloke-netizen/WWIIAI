@@ -56,6 +56,7 @@ function getRenderer(container) {
   return renderer;
 }
 
+// (front-line battles only; missions build their forces in mission.js and director.js)
 const CLS_MIX = ['rifleman', 'rifleman', 'rifleman', 'assault', 'assault', 'support'];
 
 export class Battle {
@@ -760,7 +761,7 @@ export class Battle {
     this.hud.message('⚠ Enemy artillery incoming!', 3);
   }
 
-  explode(x, y, z, radius, dmg, owner, big = false) {
+  explode(x, y, z, radius, dmg, owner, big = false, wname) {
     this.effects.explosion(x, y, z, big);
     const c = this.camera.position;
     const d = Math.hypot(x - c.x, y - c.y, z - c.z);
@@ -776,7 +777,7 @@ export class Battle {
       let dm = dmg * Math.pow(1 - dd / radius, 1.5);
       if (!this.world.los(x, y + 0.6, z, t.pos.x, t.pos.y + 1.0, t.pos.z)) dm *= 0.2;
       if (t.crouch) dm *= 0.8;
-      if (owner) owner._lastWeapon = owner.isVehicle ? owner.w.name : big ? 'Artillery' : 'Grenade';
+      if (owner) owner._lastWeapon = wname || (owner.isVehicle ? owner.w.name : big ? 'Artillery' : 'Grenade');
       t.damage(dm, owner || null, { x, z });
     }
     if (owner) owner._lastWeapon = null;
@@ -801,7 +802,7 @@ export class Battle {
       if (g.t <= 0) {
         this.scene.remove(g.mesh); g.mesh.geometry.dispose();
         g.owner._lastWeapon = 'Grenade';
-        this.explode(g.pos.x, g.pos.y, g.pos.z, GRENADE.radius, GRENADE.dmg, g.owner);
+        this.explode(g.pos.x, g.pos.y, g.pos.z, GRENADE.radius, GRENADE.dmg, g.owner, false, 'Grenade');
       }
     }
     this.grenades = this.grenades.filter((g) => g.t > 0);

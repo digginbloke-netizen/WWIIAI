@@ -108,7 +108,7 @@ export class Mission extends Battle {
       const dc = cfg.defense || { attackers: 40, defenders: 20 };
       const sq = this._squad('allies', { role: 'guard', obj: DEF.nav.idx });
       const nd = sz(clamp(Math.round(dc.defenders * 0.7), 10, 18), 6);
-      for (let i = 0; i < nd; i++) { const b = this._bot('allies', MIX[i % 6], sq, DEF.x, DEF.z, DEF.r * 0.6); b.alert = true; if (i < 3) b.atRounds = 2; } // a bazooka team on the line
+      for (let i = 0; i < nd; i++) { const b = this._bot('allies', i === 2 || i === 9 ? 'bazooka' : MIX[i % 6], sq, DEF.x, DEF.z, DEF.r * 0.6); b.alert = true; } // bazooka men on the line
       // MG nests: a gun team in each, and they stay at their gun
       for (const n of DEF.nests || []) {
         const nq = this._squad('allies', { role: 'guard', obj: n.nav.idx, fixed: true });
@@ -168,7 +168,8 @@ export class Mission extends Battle {
     let slot = 0;
     this.roster.forEach((m, i) => {
       if (i === this.controlIdx) return;
-      const b = new Bot(this, 'allies', m.cls === 'sniper' || m.cls === 'bazooka' ? 'rifleman' : m.cls);
+      const b = new Bot(this, 'allies', m.cls === 'sniper' ? 'rifleman' : m.cls);
+      if (b.launcher) b.atRounds = 3;
       b.name = `${m.rank} ${m.name}`; b.rosterIdx = i; b.skill = m.skill || 1.1; b.slot = SLOTS[slot++ % SLOTS.length];
       b.squadRef = this.rangerSquad; this.rangerSquad.members.push(b);
       this.bots.push(b); this.rangers.push(b);
@@ -459,7 +460,8 @@ export class Mission extends Battle {
   _bot(team, cls, sq, x, z, r) {
     const b = new Bot(this, team, cls);
     // some riflemen carry an anti-tank weapon: a Panzerfaust, or a bazooka round for the team's launcher
-    if (cls === 'assault' || cls === 'rifleman') b.atRounds = Math.random() < (team === 'axis' ? 0.25 : 0.18) ? 1 : 0;
+    if (b.launcher) b.atRounds = 3;
+    else if (cls === 'assault' || cls === 'rifleman') b.atRounds = Math.random() < (team === 'axis' ? 0.25 : 0.18) ? 1 : 0;
     b.squadRef = sq; sq.members.push(b); this.bots.push(b);
     const p = this._safeSpot(x, z, r);
     b.spawn(p.x, p.z, sq);
@@ -641,14 +643,16 @@ export class Mission extends Battle {
   }
   // infantry with a Panzerfaust or a bazooka round go after enemy armour that comes close
   _antiTank() {
+    this._atStrongpoints();
     if (!this.armor.some((v) => v.alive)) return;
     const W = this.world;
     for (const b of this.bots) {
-      if (!b.alive || !b.atRounds || b.carrier || b.role === 'follow' || b.role === 'captive' || this.time < (b.atT || 0)) continue;
+      if (!b.alive || !b.atRounds || b.carrier || b.role === 'captive' || this.time < (b.atT || 0)) continue;
+      if (b.role === 'follow' && (!b.launcher || this.stealth)) continue;
       for (const v of this.armor) {
         if (!v.alive || v.team === b.team) continue;
         const d = Math.hypot(v.pos.x - b.pos.x, v.pos.z - b.pos.z);
-        if (d > (b.team === 'axis' ? 45 : 90) || d < 10) continue;
+        if (d > (b.launcher ? 160 : b.team === 'axis' ? 45 : 90) || d < 10) continue;
         const e = { x: b.pos.x, y: b.eyeY(), z: b.pos.z };
         const dx = v.pos.x - e.x, dy = v.pos.y + 1.1 - e.y, dz = v.pos.z - e.z, L = Math.hypot(dx, dy, dz);
         const t = W.raycast(e.x, e.y, e.z, dx / L, dy / L, dz / L, L);
@@ -663,6 +667,31 @@ export class Mission extends Battle {
         b.atT = this.time + 6 + Math.random() * 4;
         break;
       }
+    }
+  }
+  // AT soldiers also rocket enemies dug into houses, bunkers and MG nests; while enemy armour is
+  // about they keep a round for it
+  _atStrongpoints() {
+    const W = this.world, tanks = this.armor.some((v) => v.alive);
+    for (const b of this.bots) {
+      if (!b.alive || !b.launcher || b.atRounds < (tanks ? 2 : 1) || b.carrier || b.role === 'captive' || this.time < (b.atT || 0)) continue;
+      if (b.role === 'follow' && this.stealth) continue;
+      const t = b.target;
+      if (!t || !t.alive || !b.visible) continue;
+      const d = Math.hypot(t.pos.x - b.pos.x, t.pos.z - b.pos.z);
+      if (d < 25 || d > 150) continue;
+      const dug = W.bldAt(t.pos.x, t.pos.z) >= 0 || (t.squadRef && t.squadRef.fixed) || (t.garrison && t.cls === 'support');
+      if (!dug) continue;
+      b.atT = this.time + 3 + Math.random() * 3;
+      if (Math.random() < 0.5) continue;
+      const e = new THREE.Vector3(b.pos.x, b.eyeY(), b.pos.z);
+      const err = 0.012 + d * 0.0005;
+      const dir = new THREE.Vector3(t.pos.x - e.x, t.pos.y + 1.2 - e.y, t.pos.z - e.z).normalize();
+      dir.x += (Math.random() - 0.5) * err; dir.y += 0.004 + (Math.random() - 0.5) * err; dir.z += (Math.random() - 0.5) * err; dir.normalize();
+      b.yaw = Math.atan2(dir.x, dir.z);
+      this.fireRocket(e, dir, b);
+      b.atRounds--;
+      b.atT = this.time + 12 + Math.random() * 8;
     }
   }
   _nearBunker() {
@@ -783,8 +812,8 @@ export class Mission extends Battle {
       if (t > 0 && t < 200 && Math.hypot(cx - d.x * t, cz - d.z * t) < 1.6) { v.hp -= 6; this._dismount(v); if (v.hp <= 0) this._killVehicle(v, p); }
     }
   }
-  explode(x, y, z, radius, dmg, owner, big = false) {
-    super.explode(x, y, z, radius, dmg, owner, big);
+  explode(x, y, z, radius, dmg, owner, big = false, wname) {
+    super.explode(x, y, z, radius, dmg, owner, big, wname);
     // armour: a shell or grenade landing on (or right by) a vehicle hurts it, mostly through the thin roof and deck
     for (const v of this.armor) {
       if (!v.alive || v === owner) continue;
@@ -911,7 +940,7 @@ export class Mission extends Battle {
           for (const b of this.bots) if (b.alive && this.world.bldAt(b.pos.x, b.pos.z) === B.idx) { p._lastWeapon = 'Demolition charge'; b.damage(500, p, { x: ch.x, z: ch.z }); }
           this.fires.push({ x: B.cx, z: B.cz, y: B.floor + 2.9, r: 3, t: 60, big: false });
         }
-        this.explode(ch.x, ch.y, ch.z, 9, 300, p, true);
+        this.explode(ch.x, ch.y, ch.z, 9, 300, p, true, 'Demolition charge');
       }
     }
     this.charges = this.charges.filter((c) => c.t > 0);
@@ -930,8 +959,9 @@ export class Mission extends Battle {
       this.effects.smoke.spawn(r.pos.x, r.pos.y, r.pos.z, 0, 0.3, 0, 0.8, 0.5, 0.7, 0.7, 0.7, 0.4, 0, 1.2, 1);
       if (hit !== Infinity || hitBot || hitVeh || r.t > 4 || r.pos.y < w.H(r.pos.x, r.pos.z)) {
         r.done = true; this.scene.remove(r.mesh);
-        if (armorHit) { own._lastWeapon = own.team === 'axis' ? 'Panzerfaust' : 'Bazooka'; armorHit.hit(420, r.from || r.pos, own); this._armorFeedback(armorHit, own); }
-        this.explode(r.pos.x, r.pos.y, r.pos.z, 4.5, 330, own, false);
+        const wn = own.isPlayer ? own.w.name : own.launcher ? own.launcher.name : own.team === 'axis' ? 'Panzerfaust' : 'Bazooka';
+        if (armorHit) { own._lastWeapon = wn; armorHit.hit(420, r.from || r.pos, own); this._armorFeedback(armorHit, own); }
+        this.explode(r.pos.x, r.pos.y, r.pos.z, 4.5, 330, own, false, wn);
         if (hitVeh) { hitVeh.hp -= 200; if (hitVeh.hp <= 0) this._killVehicle(hitVeh, own); }
         if (own.team === 'allies') { const a = this._assetNear(r.pos, 3); if (a) { a.hp -= 180; if (a.hp <= 0) this._destroyAsset(a, own); } }
       }

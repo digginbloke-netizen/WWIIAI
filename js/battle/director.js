@@ -6,7 +6,8 @@ import { clamp } from '../util.js';
 import { HALF } from './world.js';
 import { ASSET_TYPES } from '../campaign/data.js';
 
-const MIX = ['rifleman', 'rifleman', 'assault', 'support', 'rifleman', 'assault'];
+// squad make-up; the anti-tank man (bazooka / Panzerschrek) joins squads of five or more
+const MIX = ['rifleman', 'rifleman', 'assault', 'support', 'bazooka', 'rifleman', 'assault'];
 const SAPPERS = ['assault', 'rifleman', 'assault', 'rifleman', 'support'];
 const D = {};
 const pickW = (cands) => {

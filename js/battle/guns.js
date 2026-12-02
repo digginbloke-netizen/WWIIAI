@@ -266,7 +266,33 @@ function bazooka() {
   return { parts: P, sightY: SL, rearU: -0.25, frontU: 0.55, muzzleU: 0.92, boreY: 0.03, aperture: true, grip: [0, -0.06, 0.0], fore: [0, -0.06, -0.3] };
 }
 
-const BUILD = { allies: { rifleman: garand, assault: thompson, support: bar, sniper: springfield, bazooka }, axis: { rifleman: kar98k, assault: mp40, support: mg42, sniper: kar98k, bazooka: kar98k } };
+// RPzB 54 Panzerschrek: 88 mm tube with the blast shield and its sighting window
+function panzerschrek() {
+  const P = [], SL = 0.11;
+  P.push({ g: tube(0.047, 0.047, -0.8, 0.84, 0.03, 0, 18), mat: 'park' });              // launch tube
+  P.push({ g: tube(0.052, 0.052, 0.8, 0.86, 0.03, 0, 18), mat: 'park' });              // muzzle band
+  P.push({ g: tube(0.058, 0.05, -0.84, -0.78, 0.03, 0, 18), mat: 'park' });            // rear deflector ring
+  P.push({ g: tube(0.051, 0.051, -0.3, -0.26, 0.03, 0, 18), mat: 'dark' });            // tube bands
+  P.push({ g: tube(0.051, 0.051, 0.42, 0.46, 0.03, 0, 18), mat: 'dark' });
+  // blast shield (with the sighting window cut out)
+  const ZS = 0.2, top = 0.25, bot = -0.17, wy0 = SL - 0.035, wy1 = SL + 0.035;
+  P.push({ g: box(0.38, top - wy1, 0.006, 0, (top + wy1) / 2, ZS), mat: 'park' });
+  P.push({ g: box(0.38, wy0 - bot, 0.006, 0, (wy0 + bot) / 2, ZS), mat: 'park' });
+  for (const sx of [-1, 1]) P.push({ g: box(0.14, wy1 - wy0, 0.006, sx * 0.12, SL, ZS), mat: 'park' });
+  P.push({ g: box(0.38, 0.012, 0.03, 0, top, ZS), mat: 'park' });                        // rolled top edge
+  P.push({ g: rbox(0.03, 0.11, 0.035, 0, -0.07, 0.0, 0.008), mat: 'dark' });            // pistol grip
+  P.push({ g: rbox(0.022, 0.04, 0.09, 0, -0.03, 0.03, 0.006), mat: 'dark' });           // trigger housing
+  P.push({ g: rbox(0.03, 0.035, 0.28, 0, -0.035, -0.45, 0.008), mat: 'dark' });         // shoulder rest
+  P.push({ g: rbox(0.07, 0.05, 0.05, 0, -0.06, -0.58, 0.01), mat: 'dark' });            // shoulder pad
+  P.push({ g: rbox(0.028, 0.08, 0.028, 0, -0.06, 0.32, 0.006), mat: 'dark' });          // front hand grip
+  P.push({ g: box(0.004, SL - 0.07, 0.004, -0.0, (SL + 0.07) / 2, 0.05), mat: 'metal' }); // rear sight
+  P.push({ g: box(0.03, 0.004, 0.004, 0, SL, 0.05), mat: 'metal' });
+  P.push({ g: box(0.004, SL - 0.07, 0.004, 0, (SL + 0.07) / 2, 0.62), mat: 'metal' });  // front sight
+  P.push({ g: rbox(0.03, 0.03, 0.06, 0.05, 0.03, -0.05, 0.006), mat: 'dark' });         // ignition box
+  return { parts: P, sightY: SL, rearU: 0.05, frontU: 0.62, muzzleU: 0.86, boreY: 0.03, aperture: true, grip: [0, -0.06, 0.0], fore: [0, -0.06, -0.32] };
+}
+
+const BUILD = { allies: { rifleman: garand, assault: thompson, support: bar, sniper: springfield, bazooka }, axis: { rifleman: kar98k, assault: mp40, support: mg42, sniper: kar98k, bazooka: panzerschrek } };
 const cache = {};
 // Returns { parts:[{g, mat}], sightY, rearU, frontU, muzzleU, boreY, aperture, grip, fore }
 export function buildGun(team, cls) {

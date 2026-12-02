@@ -311,10 +311,22 @@ export function soldierGeometry(team, cls, variant = 0) {
     up.push({ g: new THREE.CylinderGeometry(0.014, 0.014, 0.16, 6), c: 0x6a5034, p: [0, 0.03, -0.16] });
     up.push({ g: new THREE.CylinderGeometry(0.03, 0.03, 0.2, 8), c: 0x6e6648, p: [0, 0.48, -0.17], r: [0, 0, Math.PI / 2] }); // blanket roll
   }
+  // anti-tank soldier: launcher slung diagonally across the back, rifle in the hands
+  const AT = cls === 'bazooka';
+  if (AT) {
+    const L = buildGun(team, 'bazooka');
+    const lm = new THREE.Matrix4().makeTranslation(0.02, 0.42, -0.27)
+      .multiply(new THREE.Matrix4().makeRotationZ(0.45))
+      .multiply(new THREE.Matrix4().makeRotationX(-Math.PI / 2))
+      .multiply(new THREE.Matrix4().makeRotationY(Math.PI));
+    for (const p of L.parts) up.push({ g: p.g, c: GUN_COLORS[p.mat] ?? 0x333333, m: lm });
+    // sling across the chest
+    up.push(strap(surf(prof, 0.44, 0.5, 0.016).p, surf(prof, BY + 0.06, -0.6, 0.016).p, 0.03, 0.006, U.gear, [0, 0, 1]));
+  }
   const upper = mergeParts(up);
 
   // ---- arms + weapon in a firing pose (pivot at shoulder height, 0.47 above the hips) ----
-  const gun = buildGun(team, cls);
+  const gun = buildGun(team, AT ? 'rifleman' : cls);
   const grip = [0.075, -0.12, 0.33];
   // gun model faces -Z; soldiers face +Z: rotate 180 degrees, then put its grip in the right hand
   const rot = (v) => [-v[0], v[1], -v[2]];

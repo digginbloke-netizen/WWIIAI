@@ -71,6 +71,8 @@ export class Bot {
     this.isPlayer = false;
     this.name = soldierName(team);
     this.w = WEAPONS[team][cls];
+    // anti-tank soldiers carry their rifle for infantry and the launcher (slung on the back) for armour
+    if (this.w.rocket) { this.launcher = this.w; this.w = WEAPONS[team].rifleman; }
     this.pos = new THREE.Vector3();
     this.vel = new THREE.Vector3();
     this.yaw = 0; this.pitch = 0;

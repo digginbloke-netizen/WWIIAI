@@ -21,13 +21,14 @@ export const WEAPONS = {
     rifleman: { name: 'Kar98k',    sound: 'bolt',  dmg: 95, rof: 1.05, mag: 5, reserve: 50, auto: false, spread: 0.003, moveSpread: 0.035, recoil: 0.045, reload: 2.6, range: 320, color: 0x5a4028 },
     assault:  { name: 'MP40',      sound: 'smg',   dmg: 25, rof: 0.1, mag: 32, reserve: 160, auto: true, spread: 0.017, moveSpread: 0.03, recoil: 0.01, reload: 2.5, range: 110, color: 0x222222 },
     support:  { name: 'MG42',      sound: 'lmg',   dmg: 32, rof: 0.055, mag: 50, reserve: 200, auto: true, spread: 0.016, moveSpread: 0.06, recoil: 0.014, reload: 4.0, range: 240, color: 0x2a2a2a },
+    bazooka:  { name: 'Panzerschrek', sound: 'rocket', dmg: 0, rof: 1.2, mag: 1, reserve: 5, auto: false, spread: 0.008, moveSpread: 0.03, recoil: 0.03, reload: 3.4, range: 300, rocket: true },
   },
 };
 
 export const GRENADE = { fuse: 3.2, radius: 7.5, dmg: 150 };
 
 export const DIFFICULTY = {
-  easy:    { acc: 0.55, react: 0.75, dmgToPlayer: 0.6 },
-  normal:  { acc: 0.8,  react: 0.5,  dmgToPlayer: 0.85 },
-  hard:    { acc: 1.0,  react: 0.35, dmgToPlayer: 1.0 },
+  easy:    { acc: 0.4,  react: 0.75, dmgToPlayer: 0.6 },
+  normal:  { acc: 0.6,  react: 0.5,  dmgToPlayer: 0.85 },
+  hard:    { acc: 0.8,  react: 0.35, dmgToPlayer: 1.0 },
 };
