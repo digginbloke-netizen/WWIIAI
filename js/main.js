@@ -8,6 +8,7 @@ import { Battle } from './battle/battle.js';
 import { Mission, SUB_LABEL } from './battle/mission.js';
 import { CLASSES, WEAPONS } from './battle/weapons.js';
 import { audio } from './audio.js';
+import { VERSION } from './version.js';
 import { loadPhotos } from './battle/textures.js';
 
 const $ = (s) => document.querySelector(s);
@@ -41,6 +42,9 @@ const app = {
       if (this.battle && this.battle.isMission) this.battle.frontCountdown = T - this.tickAcc;
       if (this.tickAcc >= T) { this.tickAcc -= T; this._frontTick(); }
     }, 200);
+    const ver = document.createElement('div'); ver.id = 'version'; ver.textContent = `build ${VERSION}`;
+    ver.style.cssText = 'position:absolute;right:10px;bottom:6px;font-size:11px;opacity:0.55;font-family:monospace';
+    $('#title').appendChild(ver);
     const sv = C.loadCampaign();
     $('#btnContinue').style.display = sv && sv.phase !== 'over' ? '' : 'none';
     $('#btnContinue').onclick = () => { audio.init(); this.openCampaign(C.loadCampaign()); };

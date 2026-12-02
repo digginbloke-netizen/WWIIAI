@@ -5,11 +5,13 @@ package main
 import (
 	"embed"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
 	"os/exec"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -30,18 +32,59 @@ func openBrowser(url string) {
 	}
 }
 
-func main() {
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferredPort))
+// The build stamp embedded in js/version.js.
+func version() string {
+	b, err := game.ReadFile("js/version.js")
 	if err != nil {
-		// Already running? Just open the existing instance.
-		url := fmt.Sprintf("http://127.0.0.1:%d/", preferredPort)
-		if resp, e := http.Get(url); e == nil {
-			resp.Body.Close()
+		return "unknown"
+	}
+	s := string(b)
+	if i := strings.Index(s, "'"); i >= 0 {
+		if j := strings.Index(s[i+1:], "'"); j >= 0 {
+			return s[i+1 : i+1+j]
+		}
+	}
+	return "unknown"
+}
+
+// Version of a copy already serving on the port; ok is false if nothing answers.
+func runningVersion(url string) (string, bool) {
+	c := http.Client{Timeout: 2 * time.Second}
+	resp, err := c.Get(url + "__version")
+	if err != nil {
+		return "", false
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 {
+		return "old", true // a launcher from before version checks
+	}
+	return strings.TrimSpace(string(b)), true
+}
+
+func main() {
+	ver := version()
+	url0 := fmt.Sprintf("http://127.0.0.1:%d/", preferredPort)
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferredPort))
+	for err != nil {
+		running, ok := runningVersion(url0)
+		if !ok {
+			break
+		}
+		if running == ver {
 			fmt.Println("Road to Berlin '44 is already running - opening it in your browser.")
-			openBrowser(url)
+			openBrowser(url0)
 			time.Sleep(2 * time.Second)
 			return
 		}
+		// an older copy still holds the port: the browser would keep showing the old game
+		fmt.Println("An OLDER copy of Road to Berlin '44 is still running (its black window may be")
+		fmt.Println("minimised or behind other windows). Close that window, then press Enter here.")
+		fmt.Scanln()
+		time.Sleep(500 * time.Millisecond)
+		ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferredPort))
+	}
+	if err != nil {
 		ln, err = net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			fmt.Println("Could not start local server:", err)
@@ -65,6 +108,17 @@ func main() {
 	fmt.Println()
 	fmt.Println("Keep this window open while you play.")
 	fmt.Println("Close it to quit the game.")
+	fmt.Println()
+	fmt.Println("Version:", ver)
 	go func() { time.Sleep(400 * time.Millisecond); openBrowser(url) }()
-	http.Serve(ln, http.FileServer(http.FS(sub)))
+	files := http.FileServer(http.FS(sub))
+	http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__version" {
+			fmt.Fprint(w, ver)
+			return
+		}
+		// never let the browser reuse game files from an older version
+		w.Header().Set("Cache-Control", "no-store")
+		files.ServeHTTP(w, r)
+	}))
 }
