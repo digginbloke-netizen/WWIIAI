@@ -1,12 +1,13 @@
-// Strategic layer: state, rules, Axis AI, auto-resolve, turn progression.
-import { REGIONS, PROVINCES, PROVINCE_SECTORS, TERRAIN_INFO, WEATHER, ASSET_TYPES } from './data.js';
+// Strategic layer: campaign state and save, supply, the Allied and German commanders, weather,
+// random events, the Ranger squad roster, enemy assets and mission set-up. The day-by-day war
+// itself runs in front.js.
+import { REGIONS, PROVINCES, PROVINCE_SECTORS, TERRAIN_INFO, WEATHER } from './data.js';
 import { getGeo } from './geo.js';
-import { clamp, rand, pick } from '../util.js';
+import { clamp, pick } from '../util.js';
 
 const SAVE_KEY = 'roadToBerlin.save.v4';
 export const ART_COST = 15;
 export const AIR_COST = 25;
-export const FORT_COST = 20;
 export const MAX_TROOPS = 120;
 
 export function newCampaign(settings = {}) {
@@ -53,8 +54,6 @@ export function clearSave() { try { localStorage.removeItem(SAVE_KEY); } catch (
 export function currentDate(s) { return new Date(s.startDate + (s.day !== undefined ? s.day : (s.turn - 1) * 7) * 86400000); }
 
 export function isWinter(s) { const m = currentDate(s).getUTCMonth(); return m === 11 || m <= 1; }
-
-export function adjacent(a) { return getGeo().adj[a]; }
 
 // scope: a sector index (or list) for local news you only hear in your own sector; omit for news everyone hears
 export function log(s, text, type = 'info', scope) {
@@ -103,8 +102,6 @@ export function supplySources(s) {
   return src;
 }
 
-export function committedFrom(s, i) { return s.orders.filter((o) => o.from === i).reduce((a, o) => a + o.troops, 0); }
-
 export function canAttack(s, from, to) {
   const g = getGeo();
   if (s.regions[from].owner !== 'allies' || s.regions[to].owner !== 'axis') return false;
@@ -123,15 +120,6 @@ export function reinforce(s, i, amount) {
   amount = Math.min(amount, s.res.allies.mp, MAX_TROOPS - s.regions[i].troops);
   if (amount <= 0) return 'Not enough manpower or region at capacity.';
   s.regions[i].troops += amount; s.res.allies.mp -= amount;
-  return null;
-}
-
-export function fortify(s, i) {
-  const r = s.regions[i];
-  if (r.owner !== 'allies') return 'Not your region.';
-  if (r.fort >= 3) return 'Already fully fortified.';
-  if (s.res.allies.sup < FORT_COST) return 'Not enough supplies.';
-  s.res.allies.sup -= FORT_COST; r.fort++;
   return null;
 }
 
@@ -177,13 +165,6 @@ function reserveOf(s, i, keep) {
 }
 export function availableFor(s, from, to, keep = 0) {
   return validSources(s, to).reduce((a, i) => a + Math.max(0, s.regions[i].troops - reserveOf(s, i, i === from ? keep : 0)), 0);
-}
-
-export function cancelOffensive(s, k) {
-  const o = s.orders[k]; if (!o) return;
-  for (const [i, n] of (o.sources || [[o.from, o.troops]])) s.regions[i].troops += n;
-  s.res.allies.sup += o.art * ART_COST + o.air * AIR_COST;
-  s.orders.splice(k, 1);
 }
 
 // ---------- Axis AI ----------
@@ -278,91 +259,6 @@ export function axisPlanAttacks(s, busy = new Set(), maxN = 2) {
   return plans;
 }
 
-// ---------- Turn flow ----------
-export function endPlanning(s) {
-  // Scripted winter offensive
-  const date = currentDate(s);
-  s.flags.winterNow = false;
-  if (!s.flags.winterDone && date >= new Date(Date.UTC(1944, 11, 12))) {
-    const ard = getGeo().idx.ard;
-    s.flags.winterDone = true;
-    s.flags.winterNow = true;
-    const front = distanceToFront(s, 'axis');
-    REGIONS.forEach((r, i) => {
-      if (s.regions[i].owner === 'axis' && front[i] <= 1 && Math.hypot(r.x - REGIONS[ard].x, r.y - REGIONS[ard].y) < 260) s.regions[i].troops = Math.min(MAX_TROOPS, s.regions[i].troops + 35);
-    });
-    log(s, 'WINTER COUNTEROFFENSIVE! Under cover of bad weather, German armored reserves strike the Allied lines.', 'bad');
-  }
-  const axisPlans = axisPlanAttacks(s);
-  const battles = [];
-  let id = 0;
-  for (const o of s.orders) {
-    battles.push({ id: id++, attacker: 'allies', from: o.from, sources: o.sources, to: o.to, attTroops: o.troops, defTroops: s.regions[o.to].troops, art: o.art, air: o.air, enemyArt: s.regions[o.to].fort >= 2 ? 1 : 0, resolved: false });
-  }
-  for (const o of axisPlans) {
-    battles.push({ id: id++, attacker: 'axis', from: o.from, to: o.to, attTroops: o.troops, defTroops: s.regions[o.to].troops, art: 1 + (s.res.allies.sup > 60 ? 1 : 0), air: 0, enemyArt: o.art, resolved: false });
-    log(s, `Enemy counterattack on ${REGIONS[o.to].name} from ${REGIONS[o.from].name} (${o.troops} troops).`, 'bad');
-  }
-  s.orders = [];
-  s.battles = battles;
-  s.phase = 'brief';
-}
-
-export function autoResolve(s, b, ratioBias = 0) {
-  const sup = computeSupply(s);
-  const def = s.regions[b.to];
-  const tinfo = TERRAIN_INFO[REGIONS[b.to].terrain];
-  const attSupMod = sup[b.from] ? 1 : 0.75;
-  const isAlliedAtt = b.attacker === 'allies';
-  const attSupport = 1 + 0.12 * (isAlliedAtt ? b.art : b.enemyArt) + 0.2 * (isAlliedAtt ? b.air : 0);
-  const defSupport = 1 + 0.08 * (isAlliedAtt ? b.enemyArt : b.art);
-  const attP = b.attTroops * attSupMod * attSupport * rand(0.8, 1.2);
-  const effFort = Math.max(0, def.fort - 0.5 * (isAlliedAtt ? b.art : b.enemyArt));
-  const defP = Math.max(1, b.defTroops) * tinfo.def * (1 + 0.12 * effFort) * defSupport * rand(0.8, 1.2);
-  const ratio = (attP / defP) * (1 + ratioBias);
-  const attWin = ratio > 1;
-  const attLossF = clamp(0.12 + 0.3 / ratio, 0.1, 0.85);
-  const defLossF = clamp(0.12 + 0.3 * ratio, 0.1, 0.95);
-  const attLoss = Math.round(b.attTroops * (attWin ? attLossF * 0.8 : attLossF));
-  const defLoss = Math.round(b.defTroops * (attWin ? Math.max(defLossF, 0.5) : defLossF * 0.8));
-  return { winner: attWin ? b.attacker : (b.attacker === 'allies' ? 'axis' : 'allies'), attLoss, defLoss, mode: 'auto' };
-}
-
-// result: { winner, attLoss, defLoss, mode, kills? }
-export function applyBattle(s, b, result) {
-  const g = getGeo();
-  const attSide = b.attacker, defSide = attSide === 'allies' ? 'axis' : 'allies';
-  const target = s.regions[b.to];
-  const attLeft = Math.max(0, b.attTroops - result.attLoss);
-  const defLeft = Math.max(0, b.defTroops - result.defLoss);
-  const name = REGIONS[b.to].name;
-  if (attSide === 'allies') { s.stats.alliedLosses += result.attLoss; s.stats.axisLosses += result.defLoss; }
-  else { s.stats.alliedLosses += result.defLoss; s.stats.axisLosses += result.attLoss; }
-  b.resolved = true; b.result = result;
-  if (result.winner === attSide) {
-    // defender retreats
-    const retreat = g.adj[b.to].filter((j) => s.regions[j].owner === defSide && !REGIONS[j].hq)
-      .sort((x, y) => s.regions[x].troops - s.regions[y].troops);
-    if (retreat.length && defLeft > 0) s.regions[retreat[0]].troops = Math.min(MAX_TROOPS, s.regions[retreat[0]].troops + defLeft);
-    target.owner = attSide; target.troops = Math.max(1, attLeft); target.fort = Math.max(0, target.fort - 1); target.lockedIn = 0;
-    if (attSide === 'allies') {
-      s.stats.won++;
-      log(s, `VICTORY at ${name}! Allied forces capture the region (${result.attLoss} lost, ${result.defLoss} enemy casualties).`, 'good');
-      onAlliedCapture(s, b.to);
-    } else {
-      s.stats.lost++;
-      log(s, `${name} has fallen to the enemy counterattack. (${result.defLoss} Allied casualties)`, 'bad');
-    }
-  } else {
-    target.troops = Math.max(1, defLeft);
-    const srcs = (b.sources || [[b.from, b.attTroops]]).filter(([i]) => s.regions[i].owner === attSide);
-    const tot = srcs.reduce((a, [, n]) => a + n, 0) || 1;
-    for (const [i, n] of srcs) s.regions[i].troops = Math.min(MAX_TROOPS, s.regions[i].troops + Math.round(attLeft * n / tot));
-    if (attSide === 'allies') { s.stats.lost++; log(s, `The assault on ${name} was repulsed. (${result.attLoss} Allied casualties, ${result.defLoss} enemy)`, 'bad'); }
-    else { s.stats.won++; log(s, `The enemy attack on ${name} was beaten back! (${result.attLoss} enemy casualties)`, 'good'); }
-  }
-}
-
 // A sector changed hands: province-wide news (broken into, liberated, lost) for everyone.
 export function onSectorChange(s, i, newOwner) {
   const p = REGIONS[i].prov, P = PROVINCES[p], secs = PROVINCE_SECTORS[p];
@@ -389,8 +285,6 @@ export function onAlliedCapture(s, i) {
   if (REGIONS[i].capital) { s.result = 'victory'; s.phase = 'over'; log(s, 'BERLIN HAS FALLEN. The war in Europe is over.', 'good'); }
 }
 
-export function allBattlesResolved(s) { return s.battles.every((b) => b.resolved); }
-
 const WEATHER_TABLE = {
   summer: [['clear', 50], ['overcast', 30], ['rain', 14], ['fog', 6]],
   autumn: [['clear', 25], ['overcast', 30], ['rain', 30], ['fog', 15]],
@@ -408,7 +302,6 @@ export function rollWeather(s) {
 
 export function randomEvent(s) {
   if (Math.random() > 0.4) return;
-  const g = getGeo();
   const dist = distanceToFront(s, 'axis');
   const front = REGIONS.map((r, i) => i).filter((i) => s.regions[i].owner === 'axis' && dist[i] === 0);
   const ev = Math.floor(Math.random() * 6);
@@ -425,61 +318,6 @@ export function randomEvent(s) {
     const i = pick(front); s.regions[i].fort = Math.min(3, s.regions[i].fort + 1);
     log(s, `Enemy engineers fortify ${REGIONS[i].name}.`, 'bad', i);
   }
-}
-
-export function finishTurn(s) {
-  if (s.phase === 'over') { saveCampaign(s); return; }
-  const sup = computeSupply(s);
-  // attrition for unsupplied regions
-  REGIONS.forEach((r, i) => {
-    const reg = s.regions[i]; reg.lockedIn = 0;
-    if (!sup[i] && !r.hq && reg.troops > 3) {
-      const l = Math.ceil(reg.troops * 0.1); reg.troops -= l;
-      if (reg.owner === 'allies') log(s, `${r.name} is cut off from supply and loses ${l} troops.`, 'bad');
-    }
-  });
-  // allied income
-  let val = 0, ports = 0;
-  REGIONS.forEach((r, i) => { if (s.regions[i].owner === 'allies' && sup[i]) { val += r.value; if (r.port) ports++; } });
-  const mpInc = 21 + Math.round(val * 0.55);
-  const supInc = 28 + ports * 6 + val;
-  s.res.allies.mp += mpInc; s.res.allies.sup += supInc;
-  axisReinforce(s);
-  s.turn++;
-  s.weather = rollWeather(s);
-  randomEvent(s);
-  log(s, `Week ${s.turn}: +${mpInc} manpower, +${supInc} supplies. Weather: ${WEATHER[s.weather].label}.`, 'info');
-  // win / lose checks
-  const alliedCont = REGIONS.filter((r, i) => !r.hq && s.regions[i].owner === 'allies').length;
-  const axisCount = REGIONS.filter((r, i) => s.regions[i].owner === 'axis').length;
-  if (axisCount <= 3) { s.result = 'victory'; s.phase = 'over'; log(s, 'Germany surrenders unconditionally!', 'good'); }
-  else if (s.turn > 4 && alliedCont === 0 && s.regions[getGeo().idx.eng].troops + s.res.allies.mp < 60) { s.result = 'defeat'; s.phase = 'over'; log(s, 'The Allies have been driven back into the sea.', 'bad'); }
-  else if (s.turn > 56) { s.result = 'stalemate'; s.phase = 'over'; log(s, 'The war drags on into the summer of 1945. Command has relieved you.', 'bad'); }
-  else s.phase = 'brief';
-  s.battles = [];
-  if (s.phase !== 'over') { replenishSquad(s); refreshAssets(s); planWeek(s); }
-  saveCampaign(s);
-}
-
-// Build the configuration for a first-person battle.
-export function battleConfig(s, b) {
-  const r = REGIONS[b.to];
-  const alliedTroops = b.attacker === 'allies' ? b.attTroops : b.defTroops;
-  const axisTroops = b.attacker === 'allies' ? b.defTroops : b.attTroops;
-  const sup = computeSupply(s);
-  return {
-    region: r.name, terrain: r.terrain, weather: s.weather, winter: isWinter(s),
-    attacker: b.attacker, alliedTroops, axisTroops,
-    fort: s.regions[b.to].fort,
-    alliedArt: b.attacker === 'allies' ? b.art : b.art,
-    alliedAir: b.air,
-    axisArt: b.enemyArt,
-    supplied: sup[b.from],
-    seed: (s.turn * 7919 + b.to * 104729 + b.id * 31) >>> 0,
-    botCap: s.settings.botCap,
-    difficulty: s.settings.difficulty,
-    amphibious: REGIONS[b.from].hq === true,
-  };
 }
 
 // =====================================================================
@@ -579,7 +417,7 @@ export function alliedAI(s) {
   for (const i of own()) for (const j of g.adj[i]) if (s.regions[j].owner === 'axis' && !cands.some((c) => c[2] === j)) cands.push([0, i, j]);
   for (const c of cands) c[0] = availableFor(s, c[1], c[2], 0.3) * 1.2 / defOf(c[2]) + REGIONS[c[2]].value * 0.03 + (REGIONS[c[2]].capital ? 0.3 : 0);
   cands.sort((a, b) => b[0] - a[0]);
-  for (const [, i, j] of cands) {
+  for (const [, , j] of cands) {
     if (s.orders.length + (s.battles || []).filter((b) => b.attacker === 'allies').length >= s.maxOffensives) break;
     if ((s.battles || []).some((b) => b.to === j || b.from === j)) continue;
     const src = validSources(s, j).sort((a, b) => s.regions[b].troops - s.regions[a].troops)[0];
@@ -591,109 +429,6 @@ export function alliedAI(s) {
     const air = WEATHER[s.weather].air && s.res.allies.sup - art * ART_COST > 60 ? 1 : 0;
     planOffensive(s, src, j, Math.floor(Math.min(avail, need * 1.15)), art, air, 0.3);
   }
-}
-
-export function planWeek(s) {
-  s.orders = [];
-  s.mods = {};
-  alliedAI(s);
-  endPlanning(s);
-  for (const b of s.battles) if (b.attacker === 'allies') log(s, `Allied offensive planned: ${REGIONS[b.from].name} ➜ ${REGIONS[b.to].name} (${b.attTroops} troops).`, 'info');
-}
-
-// Battles in a sector this week (for placing a live front in the mission map).
-export function sectorBattle(s, region) {
-  return s.battles.find((b) => b.to === region && b.attacker === 'allies') || s.battles.find((b) => b.from === region && b.attacker === 'axis') || null;
-}
-
-// Apply what the Rangers did in a sector, then resolve every battle of the week simultaneously.
-export function resolveWeek(s, m) {
-  const report = { week: s.turn, mission: null, battles: [], effects: [] };
-  if (m) report.mission = applyMission(s, m, report.effects);
-  for (const b of s.battles) {
-    const mods = s.mods;
-    let bias = b.bias || 0;
-    if (b.attacker === 'axis') {
-      const mf = mods[b.from];
-      if (mf && mf.noAttack) {
-        s.regions[b.from].troops = Math.min(MAX_TROOPS, s.regions[b.from].troops + b.attTroops);
-        b.resolved = true; b.result = { winner: 'allies', attLoss: 0, defLoss: 0, mode: 'cancelled' };
-        report.battles.push({ b, cancelled: true });
-        log(s, `The German attack on ${REGIONS[b.to].name} never materialises — Rangers crippled its staging area in ${REGIONS[b.from].name}.`, 'good');
-        continue;
-      }
-      if (mf && mf.artCut) b.enemyArt = 0;
-      if (mf && mf.defMult) bias -= 0.15;
-    } else {
-      const mt = mods[b.to];
-      if (mt) { if (mt.defMult) bias += 0.18; if (mt.airFree) bias += 0.2; if (mt.artCut) b.enemyArt = 0; if (mt.primary) bias += 0.08; }
-    }
-    const r = autoResolve(s, b, bias);
-    if (b.frontWinner) r.winner = b.frontWinner; // a front the Rangers saw decided keeps its outcome
-    applyBattle(s, b, r);
-    report.battles.push({ b, result: r });
-  }
-  s.report = report;
-  s.battles.forEach((b) => (b.resolved = true));
-  finishTurn(s);
-  s.report = report;
-  saveCampaign(s);
-  return report;
-}
-
-function applyMission(s, m, effects) {
-  const r = m.region, name = REGIONS[r].name;
-  const reg = s.regions[r];
-  const mods = s.mods[r] || (s.mods[r] = {});
-  s.stats.missions++;
-  const list = s.assets[r] || [];
-  for (const id of m.destroyed) {
-    const k = list.findIndex((a) => a.id === id);
-    if (k < 0) continue;
-    const a = list.splice(k, 1)[0];
-    s.stats.assets++;
-    const T = ASSET_TYPES[a.type];
-    let txt = '';
-    if (a.type === 'artillery') { mods.artCut = true; reg.fort = Math.max(0, reg.fort - 1); txt = 'artillery support eliminated, fortifications reduced'; }
-    if (a.type === 'flak') { mods.airFree = true; txt = 'the skies are open to Allied air power'; }
-    if (a.type === 'fuel') { mods.noAttack = true; s.res.axis.sup = Math.max(0, s.res.axis.sup - 15); txt = 'German units here are out of fuel'; }
-    if (a.type === 'ammo') { reg.troops = Math.max(1, reg.troops - 12); txt = 'the garrison is short of ammunition (−12)'; }
-    if (a.type === 'radio') { mods.defMult = true; mods.noAttack = true; txt = 'German command in the sector is decapitated'; }
-    if (a.type === 'trucks') { s.res.axis.mp = Math.max(0, s.res.axis.mp - 10); s.res.axis.sup = Math.max(0, s.res.axis.sup - 10); txt = 'German logistics disrupted'; }
-    if (a.type === 'tank') { reg.troops = Math.max(1, reg.troops - 15); txt = 'armored reserves destroyed (−15)'; }
-    const primary = id === m.primaryId;
-    effects.push(`${primary ? '★ ' : ''}${T.label} destroyed at ${name}: ${txt}.`);
-    log(s, `Rangers destroyed the ${T.label.toLowerCase()} at ${name}${primary ? ' (primary objective)' : ''}: ${txt}.`, 'good');
-  }
-  if (m.primaryDone) {
-    s.stats.missionsWon++; mods.primary = true; s.res.allies.mp += 8;
-    effects.push('Primary objective complete: +8 Allied manpower.');
-  } else effects.push(m.extracted ? 'Primary objective not completed.' : 'The squad was lost before completing the mission.');
-  if (m.kills) {
-    const l = Math.min(reg.troops - 1, Math.round(m.kills * 0.4));
-    reg.troops -= l; s.stats.kills += m.kills; s.stats.axisLosses += l;
-    if (l > 0) effects.push(`${m.kills} enemy soldiers killed by the squad (−${l} garrison strength).`);
-  }
-  if (m.front) {
-    const b = s.battles.find((x) => x.id === m.front.battleId);
-    if (b) {
-      const allied = m.front.bias; // positive favours the Allies
-      b.bias = (b.bias || 0) + (b.attacker === 'allies' ? allied : -allied);
-      if (m.front.winner) b.frontWinner = m.front.winner;
-      effects.push(m.front.winner ? `The battle for ${REGIONS[b.to].name} you fought beside ended in ${m.front.winner === 'allies' ? 'an Allied victory' : 'a German victory'}.` : `The battle you saw in the sector was ${allied > 0.05 ? 'going the Allies’ way' : allied < -0.05 ? 'going badly' : 'still in the balance'} when you left.`);
-    }
-  }
-  // squad fates
-  for (const sm of m.squad) {
-    const mem = s.squad[sm.idx]; if (!mem) continue;
-    mem.kills += sm.kills || 0;
-    if (!sm.alive) {
-      if (mem.leader) { mem.status = 'wia'; effects.push('You were wounded and evacuated — you will be back next week.'); }
-      else { mem.status = 'kia'; effects.push(`${mem.rank} ${mem.name} was killed in action.`); log(s, `${mem.rank} ${mem.name} was killed in action at ${name}.`, 'bad'); }
-    } else mem.missions++;
-  }
-  saveCampaign(s);
-  return { region: r, primaryDone: m.primaryDone, destroyed: m.destroyed.length, kills: m.kills };
 }
 
 // Configuration for a Ranger operation from the mission board.

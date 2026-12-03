@@ -161,38 +161,59 @@ export function landingMission(s) {
     desc: 'Go in with the first assault wave, get off the beach and knock out the bunkers on the bluff.' };
 }
 
+// What a finished mission does to the campaign: its strategic effects, points, medals and
+// promotions, squad experience, and the logbook. Returns the debrief lines.
 export function missionOutcome(s, mission, r) {
   const out = [];
-  if (mission.type === 'landing' && s.landing) {
-    s.landing.pending = false;
-    const name = REGIONS[mission.region].name, prov = REGIONS[mission.region].prov, provName = REGIONS[mission.region].provName;
-    const ok = r.primaryDone;
-    if (ok) C.log(s, `D-Day: Rangers and the first wave break through the beach defences at ${name}.`, 'good');
-    else C.log(s, `D-Day: the first wave was cut to pieces at ${name}, but the landings elsewhere got ashore.`, 'bad');
-    // by nightfall the whole invasion coast of the province is in Allied hands; how strongly it is
-    // held depends on how the landing went
-    const g = getGeo();
-    REGIONS.forEach((R, i) => {
-      if (R.prov !== prov || s.regions[i].owner === 'allies') return;
-      const reg = s.regions[i];
-      const b = s.battles.find((x) => x.to === i && x.attacker === 'allies' && !x.over);
-      // the German defenders fall back inland
-      const back = g.adj[i].filter((j) => s.regions[j].owner === 'axis' && REGIONS[j].prov !== prov && !REGIONS[j].hq).sort((x, y) => s.regions[x].troops - s.regions[y].troops)[0];
-      if (back !== undefined) s.regions[back].troops = Math.min(C.MAX_TROOPS, s.regions[back].troops + Math.round(reg.troops * 0.5));
-      const att = b ? b.att : 16;
-      reg.owner = 'allies'; reg.troops = Math.max(ok ? 24 : 12, Math.round(att * (ok ? 1 : 0.6))); reg.fort = 0;
-      delete s.assets[i];
-      if (b) { b.over = true; b.won = true; s.stats.won++; }
-      C.onSectorChange(s, i, 'allies');
-      C.onAlliedCapture(s, i);
-    });
-    s.battles = s.battles.filter((x) => !x.over);
-    // two weeks to consolidate before the Germans can counterattack the beachhead
-    s.landing.prov = prov; s.landing.secureUntil = s.day + 14;
-    C.log(s, `${provName.toUpperCase()}: the beachhead is secure. Every sector of the invasion coast is in Allied hands.`, 'good');
-    out.push(ok ? `The beach at ${name} is breached and ${provName} is in Allied hands: the campaign for France begins.`
-      : `${provName} is in Allied hands, but the landing force at ${name} was badly mauled and holds the beachhead thinly.`);
-  }
+  if (mission.type === 'landing' && s.landing) landingOutcome(s, mission, r, out);
+  missionEffects(s, mission, r, out);
+  const { pts, kia } = missionPoints(s, mission, r, out);
+  careerOutcome(s, mission, r, kia, out);
+  squadExperience(s, r, out);
+  const car = s.career, ok = r.primaryDone;
+  car.log.unshift({ day: s.day, type: mission.type, title: mission.title, region: mission.region, ok, kills: r.kills, kia, pts });
+  if (car.log.length > 60) car.log.pop();
+  s.board = s.board.filter((m) => m.id !== mission.id);
+  refreshBoard(s);
+  C.saveCampaign(s);
+  return out;
+}
+
+// D-Day: by nightfall the whole invasion coast of the province is in Allied hands; how strongly it
+// is held depends on how the landing went
+function landingOutcome(s, mission, r, out) {
+  s.landing.pending = false;
+  const name = REGIONS[mission.region].name, prov = REGIONS[mission.region].prov, provName = REGIONS[mission.region].provName;
+  const ok = r.primaryDone;
+  if (ok) C.log(s, `D-Day: Rangers and the first wave break through the beach defences at ${name}.`, 'good');
+  else C.log(s, `D-Day: the first wave was cut to pieces at ${name}, but the landings elsewhere got ashore.`, 'bad');
+  // by nightfall the whole invasion coast of the province is in Allied hands; how strongly it is
+  // held depends on how the landing went
+  const g = getGeo();
+  REGIONS.forEach((R, i) => {
+    if (R.prov !== prov || s.regions[i].owner === 'allies') return;
+    const reg = s.regions[i];
+    const b = s.battles.find((x) => x.to === i && x.attacker === 'allies' && !x.over);
+    // the German defenders fall back inland
+    const back = g.adj[i].filter((j) => s.regions[j].owner === 'axis' && REGIONS[j].prov !== prov && !REGIONS[j].hq).sort((x, y) => s.regions[x].troops - s.regions[y].troops)[0];
+    if (back !== undefined) s.regions[back].troops = Math.min(C.MAX_TROOPS, s.regions[back].troops + Math.round(reg.troops * 0.5));
+    const att = b ? b.att : 16;
+    reg.owner = 'allies'; reg.troops = Math.max(ok ? 24 : 12, Math.round(att * (ok ? 1 : 0.6))); reg.fort = 0;
+    delete s.assets[i];
+    if (b) { b.over = true; b.won = true; s.stats.won++; }
+    C.onSectorChange(s, i, 'allies');
+    C.onAlliedCapture(s, i);
+  });
+  s.battles = s.battles.filter((x) => !x.over);
+  // two weeks to consolidate before the Germans can counterattack the beachhead
+  s.landing.prov = prov; s.landing.secureUntil = s.day + 14;
+  C.log(s, `${provName.toUpperCase()}: the beachhead is secure. Every sector of the invasion coast is in Allied hands.`, 'good');
+  out.push(ok ? `The beach at ${name} is breached and ${provName} is in Allied hands: the campaign for France begins.`
+    : `${provName} is in Allied hands, but the landing force at ${name} was badly mauled and holds the beachhead thinly.`);
+}
+
+// the mission's effect on the war in its sector
+function missionEffects(s, mission, r, out) {
   const reg = s.regions[mission.region], name = REGIONS[mission.region].name;
   const ok = r.primaryDone;
   const mods = (s.mods[mission.region] && s.mods[mission.region].until > s.day) ? s.mods[mission.region] : (s.mods[mission.region] = { until: s.day + 30 });
@@ -218,14 +239,22 @@ export function missionOutcome(s, mission, r) {
     }
     if (mission.type === 'rescue') { s.res.allies.mp += 20; out.push(`${r.rescued} airmen brought home: +20 Allied manpower.`); }
   }
-  // points
+}
+
+function missionPoints(s, mission, r, out) {
+  const ok = r.primaryDone;
   let pts = ok ? (mission.reward || 100) : 20;
   pts += (r.destroyed.length) * 30 + Math.min(150, r.kills * 3);
   const kia = r.squad.filter((m) => !m.alive && !s.squad[m.idx]?.leader).length;
   if (ok && kia === 0) pts += 40;
   s.points += pts; s.pointsTotal += pts;
   out.push(`+${pts} points (total ${s.points}).`);
-  // career
+  return { pts, kia };
+}
+
+// medals and promotion
+function careerOutcome(s, mission, r, kia, out) {
+  const ok = r.primaryDone;
   const car = s.career;
   car.streak = ok ? car.streak + 1 : 0;
   const medals = [];
@@ -239,7 +268,10 @@ export function missionOutcome(s, mission, r) {
   car.rank = RANKS.reduce((a, [, need], i) => (s.pointsTotal >= need ? i : a), 0);
   if (car.rank > oldRank) out.push(`Promoted to ${RANKS[car.rank][0]}!`);
   const lead = s.squad.find((m) => m.leader); if (lead) lead.rank = RANKS[car.rank][0];
-  // squad experience
+}
+
+// surviving Rangers gain experience and move up a level
+function squadExperience(s, r, out) {
   for (const sm of r.squad) {
     const mem = s.squad[sm.idx]; if (!mem || !sm.alive) continue;
     mem.exp = (mem.exp || 0) + 1 + (sm.kills || 0) / 4;
@@ -247,12 +279,6 @@ export function missionOutcome(s, mission, r) {
     if (lvl > (mem.level || 0) && !mem.leader) out.push(`${mem.rank} ${mem.name} is now ${LEVELS[lvl]}.`);
     mem.level = lvl;
   }
-  car.log.unshift({ day: s.day, type: mission.type, title: mission.title, region: mission.region, ok, kills: r.kills, kia, pts });
-  if (car.log.length > 60) car.log.pop();
-  s.board = s.board.filter((m) => m.id !== mission.id);
-  refreshBoard(s);
-  C.saveCampaign(s);
-  return out;
 }
 
 // ---------------- quartermaster ----------------

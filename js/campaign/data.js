@@ -128,7 +128,7 @@ function buildSectors() {
   const groups = new Map();
   for (const [k, pc] of pieces) { const r = root(k); const g = groups.get(r) || { prov: pc.prov, n: 0, sx: 0, sy: 0, keys: [] }; g.n += pc.n; g.sx += pc.sx; g.sy += pc.sy; g.keys.push(k); groups.set(r, g); }
   const grid = new Int16Array(GW * GH).fill(-1);
-  for (const [r, g] of groups) idOf.set(r, -1);
+  for (const r of groups.keys()) idOf.set(r, -1);
   const provSecs = PROVINCES.map(() => []);
   for (const [r, g] of groups) {
     const P = PROVINCES[g.prov];
@@ -143,7 +143,6 @@ function buildSectors() {
     if (grid[gy * GW + gx + 1] < 0 || grid[gy * GW + gx - 1] < 0 || grid[(gy + 1) * GW + gx] < 0 || grid[(gy - 1) * GW + gx] < 0) sectors[a].coastal = true;
   }
   // province attributes shared out over its sectors
-  const out = [];
   PROVINCES.forEach((P, pi) => {
     const ids = provSecs[pi]; if (!ids.length) return;
     const core = ids.slice().sort((a, b) => Math.hypot(sectors[a].x - P.x, sectors[a].y - P.y) - Math.hypot(sectors[b].x - P.x, sectors[b].y - P.y))[0];

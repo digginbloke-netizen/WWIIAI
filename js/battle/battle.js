@@ -1,15 +1,26 @@
-// First-person battle: scene setup, teams, flags, commanders, combat resolution.
+// The first-person battle: a Ranger mission in a full-size sector. This file is the engine: scene,
+// render loop, input, the per-frame update, and combat (shots, grenades, rockets, explosions,
+// artillery, kills). What a mission contains and how it plays out lives in ./mission/:
+//   forces.js      who is in the sector, the Ranger squad, deployment
+//   objectives.js  mission goals, destroying assets, the result
+//   actions.js     the player's keys, demolition charges, prompts
+//   alerts.js      shouts, noise and who has seen whom
+//   artillery.js   batteries and their fire missions
+//   armor.js       tanks, half-tracks and anti-tank fire
+//   convoy.js      the ambush convoy
+//   defense.js     defense missions' assault waves
+//   landing.js     the D-Day landing
+//   director.js    the operations director: both armies' own squads and objectives
+// Each of those adds its methods to Battle (see the bottom of this file), so inside them `this` is
+// the battle, just as it is here.
 import * as THREE from 'three';
 import { gfx } from './gfx.js';
-import { World, HALF } from './world.js';
-import './sector.js';
-import './nav.js';
+import { World } from './world.js';
 import { Effects } from './effects.js';
-import { Bot } from './soldier.js';
 import { Player } from './player.js';
 import { HUD } from './hud.js';
 import { Chatter } from './chatter.js';
-import { CLASSES, DIFFICULTY, GRENADE } from './weapons.js';
+import { DIFFICULTY, GRENADE } from './weapons.js';
 import { WEATHER } from '../campaign/data.js';
 import { audio } from '../audio.js';
 import { clamp, mulberry32 } from '../util.js';
@@ -20,6 +31,16 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 
+import { Forces } from './mission/forces.js';
+import { Objectives } from './mission/objectives.js';
+import { Actions } from './mission/actions.js';
+import { Alerts } from './mission/alerts.js';
+import { Artillery } from './mission/artillery.js';
+import { Armor } from './mission/armor.js';
+import { Convoy } from './mission/convoy.js';
+import { Defense } from './mission/defense.js';
+import { Landing } from './mission/landing.js';
+import { DIRECTOR } from './mission/director.js';
 // Period film look: muted colour, warm highlights, vignette and grain.
 const GradeShader = {
   uniforms: { tDiffuse: { value: null }, time: { value: 0 }, res: { value: new THREE.Vector2(1, 1) }, hurt: { value: 0 } },
@@ -56,86 +77,42 @@ function getRenderer(container) {
   return renderer;
 }
 
-// (front-line battles only; missions build their forces in mission.js and director.js)
-const CLS_MIX = ['rifleman', 'rifleman', 'rifleman', 'assault', 'assault', 'support'];
-
 export class Battle {
   constructor(cfg, container, hudRoot, callbacks) {
     this.cfg = cfg;
     this.container = container;
     this.cb = callbacks;
     this.playerTeam = 'allies';
-    this.attTeam = cfg.attacker;
-    this.defTeam = cfg.attacker === 'allies' ? 'axis' : 'allies';
+    // the Allies come from the +z side of the sector, the Germans from -z
+    this.attTeam = 'allies';
+    this.defTeam = 'axis';
     this.diff = DIFFICULTY[cfg.difficulty] || DIFFICULTY.normal;
     this.time = 0;
-    this.timeLimit = 14 * 60;
     this.keys = {};
     this.running = false;
     this.over = false;
     this.paused = true;
     this.grenades = [];
     this.shells = [];
-    this.planes = [];
     this.artyMarks = [];
     this.rng = mulberry32(cfg.seed ^ 0x9e3779b9);
-
-    // tickets (scaled campaign troops)
-    const maxT = Math.max(cfg.alliedTroops, cfg.axisTroops);
-    this.scale = Math.min(1.6, 150 / Math.max(1, maxT));
-    this.tickets = { allies: Math.max(8, Math.round(cfg.alliedTroops * this.scale)), axis: Math.max(8, Math.round(cfg.axisTroops * this.scale)) };
-    this.tickets0 = { ...this.tickets };
-    this.support = { art: cfg.alliedArt || 0, air: cfg.alliedAir || 0 };
-    this.enemyArt = cfg.axisArt || 0;
-    this.enemyArtT = 60 + this.rng() * 40;
 
     this._setupScene();
     this.world = new World(this.scene, cfg);
     this.effects = new Effects(this.scene, this.world, this.camera);
     this.effects.setWeather(cfg.weather);
-    // flags: defenders hold B & C, A is neutral
-    this.world.flags.forEach((f, i) => {
-      f.owner = i === 0 ? null : this.defTeam;
-      f.progress = i === 0 ? 0 : (this.defTeam === 'allies' ? 1 : -1);
-      f.contested = false;
-      this._flagMesh(f);
-    });
-    if (cfg.terrain === 'beach' && cfg.amphibious) this._landingCraft();
-
     const vis = { clear: 160, overcast: 140, rain: 105, fog: 55, snow: 90 }[cfg.weather] || 140;
     this.viewRange = vis * (cfg.terrain === 'forest' ? 0.6 : 1);
 
     this.player = new Player(this, this.camera);
     this.bots = [];
-    this.squads = { allies: [], axis: [] };
-    this.cap = cfg.botCap || 24;
-    this._setupForces();
-    this.commandT = 0; this.bleedT = 0; this.respawnT = 0; this.breakT = 0;
+    this._setupForces(); // mission/forces.js
 
     this.hud = new HUD(hudRoot, this);
     this.chatter = new Chatter(this);
     this._bindInput();
     this.lastT = performance.now();
     this.stats = { kills: 0, deaths: 0, shots: 0, hits: 0, caps: 0 };
-  }
-
-  // Front-line battle forces (also used for the live front inside a mission).
-  _setupForces(cap = this.cap, frontOnly = false) {
-    for (const team of ['allies', 'axis']) {
-      const pl = team === this.playerTeam && !frontOnly ? 1 : 0;
-      const n = Math.min(cap - pl, this.tickets[team] - pl);
-      const nSquads = Math.max(1, Math.ceil(n / 6));
-      for (let s = 0; s < nSquads; s++) this.squads[team].push({ team, members: [], obj: 1 });
-      for (let k = 0; k < n; k++) {
-        const bot = new Bot(this, team, CLS_MIX[k % CLS_MIX.length]);
-        const sq = this.squads[team][k % nSquads];
-        sq.members.push(bot); bot.squadRef = sq;
-        this.bots.push(bot);
-      }
-    }
-    this.combatants = [...this.bots, this.player];
-    this._commander('allies', true); this._commander('axis', true);
-    for (const bot of this.bots) if (bot.squadRef.role === undefined) this._spawnBot(bot, true);
   }
 
   // ---------- scene ----------
@@ -215,48 +192,6 @@ export class Battle {
     scene.add(this.camera);
   }
 
-  _flagMesh(f) {
-    const g = new THREE.Group();
-    const y = this.world.H(f.x, f.z);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 9, 6), new THREE.MeshLambertMaterial({ color: 0x777777 }));
-    pole.position.y = 4.5; g.add(pole);
-    const cloth = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.4, 8, 1), new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
-    cloth.position.set(1.15, 8.2, 0); g.add(cloth);
-    // ground ring
-    const ring = new THREE.Mesh(new THREE.RingGeometry(f.radius - 0.25, f.radius, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false }));
-    ring.position.y = 0.15; g.add(ring);
-    g.position.set(f.x, y, f.z);
-    this.scene.add(g);
-    f.mesh = { g, cloth, ring, h: 8.2 };
-    this._flagLook(f);
-  }
-  _flagLook(f) {
-    const c = f.owner === 'allies' ? 0x3a6ab0 : f.owner === 'axis' ? 0xa83228 : 0xdddddd;
-    f.mesh.cloth.material.color.setHex(c);
-    f.mesh.ring.material.color.setHex(c);
-  }
-
-  _landingCraft() {
-    // Higgins-style landing craft: tapered hull with a dropped bow ramp
-    const hullShape = new THREE.Shape([[-4.2, 0.2], [-3.9, -0.6], [3.4, -0.6], [3.9, 0.0], [3.9, 1.3], [-4.0, 1.4]].map(([x, y]) => new THREE.Vector2(x, y)));
-    const hull = new THREE.ExtrudeGeometry(hullShape, { depth: 3.0, bevelEnabled: true, bevelSize: 0.12, bevelThickness: 0.12, bevelSegments: 2 });
-    hull.translate(0, 0, -1.5); hull.rotateY(Math.PI / 2);
-    const mat = new THREE.MeshLambertMaterial({ color: 0x5a6250 });
-    const dark = new THREE.MeshLambertMaterial({ color: 0x2e322a });
-    for (let k = 0; k < 6; k++) {
-      const g = new THREE.Group();
-      g.add(new THREE.Mesh(hull, mat));
-      const well = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.2, 6.6), dark); well.position.y = 1.0; g.add(well);
-      const ramp = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.12, 2.2), mat); ramp.position.set(0, 0.2, -5.0); ramp.rotation.x = 0.45; g.add(ramp);
-      const cockpit = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.7, 0.8), mat); cockpit.position.set(0.7, 1.7, 3.4); g.add(cockpit);
-      g.position.set(-70 + k * 28 + (this.rng() - 0.5) * 10, -0.9, 106 + this.rng() * 10);
-      g.rotation.y = (this.rng() - 0.5) * 0.3;
-      g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-      this.scene.add(g);
-    }
-  }
-
-
   // ---------- input ----------
   _bindInput() {
     this._kd = (e) => {
@@ -266,7 +201,6 @@ export class Battle {
       if (!this.player.alive || this.paused) return;
       if (e.code === 'KeyG') this._playerGrenade();
       if (e.code === 'KeyB') this._playerArtillery();
-      if (e.code === 'KeyV') this._playerAir();
       if (e.code === 'KeyM') this.hud.toggleMap();
       if (this.onKey) this.onKey(e.code);
     };
@@ -293,10 +227,12 @@ export class Battle {
     window.addEventListener('resize', this._rs);
     document.addEventListener('pointerlockchange', this._plc);
   }
+
   lockPointer() {
     const el = this.renderer.domElement;
     try { const p = el.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
   }
+
   _setupPost() {
     const G = this.q || gfx(), q = G.post === 'full' ? 'high' : G.post === 'bloom' ? 'medium' : 'low';
     this.composer = null;
@@ -320,6 +256,7 @@ export class Battle {
     c.addPass(new OutputPass());
     this.composer = c;
   }
+
   render(dt) {
     if (this.composer) {
       const u = this.grade.uniforms;
@@ -328,6 +265,7 @@ export class Battle {
       this.composer.render(dt);
     } else this.renderer.render(this.scene, this.camera);
   }
+
   resize() {
     if (this.composer) this.composer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -342,9 +280,9 @@ export class Battle {
     this.resize();
     audio.ambient(true);
     // show initial camera overview at our spawn
-    const sp = this.world.insert || this.spawnPoints('allies')[0];
-    const look = this.world.flags[1] || this.world.assets.find((a) => a.primary) || { x: 0, z: 0 };
-    this.camera.position.set(sp.x, this.world.H(sp.x, sp.z) + 25, sp.z + (this.playerTeam === this.attTeam ? 25 : -25) * this.world.attSign);
+    const sp = this.world.insert;
+    const look = this.world.assets.find((a) => a.primary) || { x: 0, z: 0 };
+    this.camera.position.set(sp.x, this.world.H(sp.x, sp.z) + 25, sp.z + 25);
     this.camera.lookAt(look.x, 0, look.z);
     // frame limit (setting): fewer frames = less work for the CPU and graphics card, quieter fans.
     // While paused or dead (menus, deploy screen) the scene only needs 10 frames a second.
@@ -365,36 +303,6 @@ export class Battle {
     this.raf = requestAnimationFrame(loop);
   }
 
-  // spawn points the team may use
-  spawnPoints(team) {
-    const att = team === this.attTeam;
-    const hq = att ? this.world.spawns.att : this.world.spawns.def;
-    const pts = [{ x: hq.x, z: hq.z, label: 'HQ', flag: null }];
-    for (const f of this.world.flags) {
-      if (f.owner !== team || f.contested) continue;
-      const enemyNear = this.combatants.some((c) => c.alive && c.team !== team && Math.hypot(c.pos.x - f.x, c.pos.z - f.z) < 30);
-      if (!enemyNear) pts.push({ x: f.x, z: f.z, label: `Flag ${f.letter}`, flag: f });
-    }
-    return pts;
-  }
-
-  deployPlayer(cls, spIndex) {
-    const pts = this.spawnPoints(this.playerTeam);
-    const sp = pts[clamp(spIndex, 0, pts.length - 1)];
-    const p = this._safeSpot(sp.x, sp.z, sp.flag ? 6 : 8);
-    const alliedAlive = this.bots.filter((b) => b.alive && b.team === this.playerTeam).length;
-    if (this.tickets[this.playerTeam] - alliedAlive < 1) {
-      // take over a slot: retire one queued bot spawn
-      const b = this.bots.find((b) => !b.alive && b.team === this.playerTeam);
-      if (!b && alliedAlive >= this.tickets[this.playerTeam]) return false;
-    }
-    this.player.spawn(p.x, p.z, cls);
-    this.paused = false;
-    this.lockPointer();
-    this.hud.message(`<small>${this.cfg.region}</small><br>${this.playerTeam === this.attTeam ? 'ATTACK — capture the flags' : 'DEFEND — hold the flags'}`, 3);
-    return true;
-  }
-
   _safeSpot(x, z, r) {
     for (let k = 0; k < 20; k++) {
       const p = { x: x + (this.rng() - 0.5) * r * 2, y: 0, z: z + (this.rng() - 0.5) * r * 2 };
@@ -405,190 +313,52 @@ export class Battle {
     return { x, y: this.world.H(x, z), z };
   }
 
-  _spawnBot(bot, initial = false) {
-    const team = bot.team;
-    const sq = bot.squadRef;
-    let pts = this.spawnPoints(team);
-    if (initial) {
-      // defenders start spread over their flags; attackers at HQ
-      if (team === this.defTeam) pts = pts.filter((p) => p.flag) .concat(pts);
-      else pts = [pts[0]];
-    }
-    // spawn point nearest to squad objective
-    const obj = this.world.flags[sq.obj];
-    let best = pts[0], bd = Infinity;
-    for (const p of pts) {
-      const d = Math.hypot(p.x - obj.x, p.z - obj.z) + (p.flag ? 0 : 10) + this.rng() * 25;
-      if (d < bd) { bd = d; best = p; }
-    }
-    const s = this._safeSpot(best.x, best.z, best.flag ? 7 : 12);
-    bot.spawn(s.x, s.z, sq);
-  }
-
-  // ---------- commander AI ----------
-  _commander(team, initial = false) {
-    const flags = this.world.flags;
-    const att = team === this.attTeam;
-    const enemy = team === 'allies' ? 'axis' : 'allies';
-    const threat = flags.map((f) => this.combatants.filter((c) => c.alive && c.team === enemy && Math.hypot(c.pos.x - f.x, c.pos.z - f.z) < 35).length);
-    const ours = flags.map((f) => this.combatants.filter((c) => c.alive && c.team === team && Math.hypot(c.pos.x - f.x, c.pos.z - f.z) < 25).length);
-    // frontline flag from attacker's perspective: first flag (A..C) not owned by attackers
-    const order = flags.map((f, i) => i);
-    const front = order.find((i) => flags[i].owner !== this.attTeam);
-    const assigned = flags.map(() => 0);
-    for (const sq of this.squads[team]) {
-      const alive = sq.members.filter((m) => m.alive);
-      let cx = 0, cz = 0;
-      if (alive.length) { for (const m of alive) { cx += m.pos.x; cz += m.pos.z; } cx /= alive.length; cz /= alive.length; }
-      else { const hq = att ? this.world.spawns.att : this.world.spawns.def; cx = hq.x; cz = hq.z; }
-      let best = sq.obj, bs = -Infinity;
-      flags.forEach((f, i) => {
-        const owned = f.owner === team;
-        let s;
-        if (owned) s = threat[i] > 0 ? 2.2 + threat[i] * 0.25 - ours[i] * 0.1 : 0.4;
-        else s = f.owner === null ? 3.2 : 2.8;
-        if (att && i === front) s += 1.6;
-        if (att && front !== undefined && i > front && !owned) s -= 1.2; // don't bypass the front line
-        if (!att && !owned) s += (i === 0 ? -0.6 : 0.6);
-        if (!att && owned && i === front) s += 0.8; // reinforce the contested front
-        s -= Math.hypot(cx - f.x, cz - f.z) / 90;
-        s -= assigned[i] * (initial ? 0.9 : 0.6);
-        if (i === sq.obj) s += 0.3; // hysteresis
-        if (s > bs) { bs = s; best = i; }
-      });
-      if (initial && !att) best = 1 + (this.squads[team].indexOf(sq) % 2);
-      sq.obj = best; assigned[best]++;
-    }
-  }
-
-  // ---------- update ----------
   update(dt) {
     this.time += dt;
-    const p = this.player;
-    p.update(dt);
-    if (this.world.servePaths) this.world.servePaths(this.world.big ? 5 : 4);
+    this.player.update(dt);
+    this.world.servePaths(5);
     this._updateBots(dt);
-    this._flags(dt);
     this._projectiles(dt);
     this.effects.update(dt);
-    // flag cloth wave
-    for (const f of this.world.flags) {
-      const pos = f.mesh.cloth.geometry.attributes.position;
-      for (let i = 0; i < pos.count; i++) { const x = pos.getX(i) + 1.1; pos.setZ(i, Math.sin(this.time * 4 + x * 2.5) * 0.12 * x); }
-      pos.needsUpdate = true;
-    }
-    // sun/shadow follows camera
+    // sun/shadow and sky follow the camera
     const c = this.camera.position;
     this.sun.position.set(c.x + this.sunDir.x * 120, c.y + this.sunDir.y * 120, c.z + this.sunDir.z * 120);
     this.sun.target.position.set(c.x, c.y, c.z);
     this.dome.position.copy(c);
-    if (this.world.big) this.world.updateLOD(c);
-
-    this._modeUpdate(dt);
+    this.world.updateLOD(c);
+    this._missionUpdate(dt);
     this.hud.update(dt);
   }
 
-  _modeUpdate(dt) {
-    this.commandT -= dt;
-    if (this.commandT <= 0) { this.commandT = 3; this._commander('allies'); this._commander('axis'); this._spotting(); }
-    this._reinforce(dt);
-    this._bleed(dt);
-    this._enemySupport(dt);
-    // end conditions
-    if (!this.over) {
-      if (this.tickets.allies <= 0) this.end('axis', 'Allied forces have been exhausted.');
-      else if (this.tickets.axis <= 0) this.end('allies', 'The German defenders have been wiped out.');
-      else if (this.time >= this.timeLimit) {
-        const fa = this.world.flags.filter((f) => f.owner === this.attTeam).length;
-        const w = fa >= 2 ? this.attTeam : this.defTeam;
-        this.end(w, 'Time has run out.');
-      } else {
-        const allAtt = this.world.flags.every((f) => f.owner === this.attTeam);
-        this.breakT = allAtt ? this.breakT + dt : 0;
-        if (this.breakT > 45) this.end(this.attTeam, 'The attackers have broken through and hold every objective.');
-      }
-    }
+  // Everything the mission does each frame beyond moving soldiers and projectiles.
+  _missionUpdate(dt) {
+    this.slowT = (this.slowT || 0) - dt;
+    if (this.slowT <= 0) { this.slowT = 1.2; this._slowTick(1.2); }
+    this._updateConvoy(dt);
+    for (const v of this.armor) v.update(dt);
+    this.atT = (this.atT || 0) - dt;
+    if (this.atT <= 0) { this.atT = 0.5; this._antiTank(); }
+    this._landing(dt);
+    this._artillery(dt);
+    this._charges(dt);
+    this._rockets(dt);
+    this._fires(dt);
+    this._objectiveProgress(dt);
+    this.prompt = this._prompt();
+    this._squadLeader();
+    if (!this.over && this.time >= this.timeLimit) this.finish(true, 'The operation window has closed; the squad withdraws.');
   }
 
-  _updateBots(dt) { for (const b of this.bots) b.update(dt); }
-
-  fireRocket(o, d, p) {
-    if (!this.rockets) this.rockets = [];
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 8).rotateX(Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x4a4a3a }));
-    const pos = o.clone().addScaledVector(d, 0.8);
-    mesh.position.copy(pos); this.scene.add(mesh);
-    this.rockets.push({ pos, vel: d.clone().multiplyScalar(85), mesh, t: 0, owner: p, from: o.clone() });
-    for (let i = 0; i < 10; i++) this.effects.smoke.spawn(o.x - d.x, o.y - d.y * 0.5, o.z - d.z, -d.x * 4 + (Math.random() - 0.5) * 2, 0.5, -d.z * 4 + (Math.random() - 0.5) * 2, 1.5, 1.2, 0.75, 0.73, 0.7, 0.5, 0, 1.5, 1);
-    audio.explosion(3, 0, false);
-    if (p.isPlayer) this.stats.shots++;
-  }
-
-  _spotting() {
-    // enemies seen by any allied bot are shown on the minimap
-    for (const b of this.bots) {
-      if (b.alive && b.team === this.playerTeam && b.visible && b.target && !b.target.isPlayer) b.target.spottedT = this.time;
-    }
-  }
-
-  _flags(dt) {
-    for (const f of this.world.flags) {
-      let na = 0, nx = 0;
-      for (const c of this.combatants) {
-        if (!c.alive) continue;
-        if ((c.pos.x - f.x) ** 2 + (c.pos.z - f.z) ** 2 < f.radius * f.radius) { if (c.team === 'allies') na++; else nx++; }
-      }
-      f.contested = na > 0 && nx > 0;
-      const diff = na - nx;
-      if (diff !== 0) {
-        const rate = clamp(Math.abs(diff), 1, 4) * 0.045 * Math.sign(diff);
-        const before = f.owner;
-        f.progress = clamp(f.progress + rate * dt, -1, 1);
-        if (f.owner === 'allies' && f.progress <= 0) f.owner = null;
-        if (f.owner === 'axis' && f.progress >= 0) f.owner = null;
-        if (f.progress >= 1 && f.owner !== 'allies') f.owner = 'allies';
-        if (f.progress <= -1 && f.owner !== 'axis') f.owner = 'axis';
-        if (before !== f.owner) {
-          this._flagLook(f);
-          if (f.owner) {
-            const ours = f.owner === this.playerTeam;
-            this.hud.message(`${ours ? 'We captured' : 'The enemy captured'} flag ${f.letter}`, 2.5);
-            if (ours && Math.hypot(this.player.pos.x - f.x, this.player.pos.z - f.z) < f.radius && this.player.alive) this.stats.caps++;
-          } else this.hud.message(`Flag ${f.letter} neutralized`, 2);
-        }
-      }
-    }
-  }
-
-  _bleed(dt) {
-    this.bleedT += dt;
-    if (this.bleedT < 1) return;
-    this.bleedT = 0;
-    const fa = this.world.flags.filter((f) => f.owner === 'allies').length;
-    const fx = this.world.flags.filter((f) => f.owner === 'axis').length;
-    const step = (team, n) => {
-      // holding all three flags bleeds the enemy quickly, two flags slowly
-      const rate = n === 3 ? 1 / 3 : n === 2 ? 1 / 9 : 0;
-      const enemy = team === 'allies' ? 'axis' : 'allies';
-      this._bleedAcc = this._bleedAcc || { allies: 0, axis: 0 };
-      this._bleedAcc[enemy] += rate;
-      while (this._bleedAcc[enemy] >= 1) { this._bleedAcc[enemy] -= 1; this.tickets[enemy] = Math.max(0, this.tickets[enemy] - 1); }
-    };
-    if (fa > fx) step('allies', fa); else if (fx > fa) step('axis', fx);
-  }
-
-  _reinforce(dt) {
-    this.respawnT -= dt;
-    if (this.respawnT > 0) return;
-    this.respawnT = 1.5;
-    for (const team of ['allies', 'axis']) {
-      const aliveBots = this.bots.filter((b) => b.alive && b.team === team).length;
-      const playerSlot = team === this.playerTeam ? 1 : 0;
-      const maxAlive = Math.min(this.cap - playerSlot, this.tickets[team] - playerSlot);
-      if (aliveBots >= maxAlive) continue;
-      const dead = this.bots.filter((b) => !b.alive && b.team === team && b.deadT > 6);
-      let n = Math.min(maxAlive - aliveBots, 3, dead.length);
-      for (let k = 0; k < n; k++) this._spawnBot(dead[k]);
-    }
+  // Slower decisions, about once a second: who has seen whom, the armies' objectives, the director.
+  _slowTick(dt) {
+    const p = this.player;
+    if (p.alive) this.world.updateDynamicTarget(this.followIdx, p.pos.x, p.pos.z);
+    this._detection();
+    this._spotAssets();
+    this._aiObjectives(dt);
+    this._director(dt);
+    this._prune(dt);
+    if (this.def) this._defense(dt);
   }
 
   // ---------- combat ----------
@@ -656,31 +426,51 @@ export class Battle {
       const px = cx - d.x * t, py = cy - d.y * t, pz = cz - d.z * t;
       if (px * px + py * py + pz * pz < 9) { b.suppress = Math.min(1, b.suppress + 0.3); b.threat = p; b.lastHurt = this.time - 2; }
     }
+    // the shot is heard
+    this.noise(p.pos, this.player.cls === 'sniper' ? 60 : 85, p);
+    // bullets do a little damage to trucks
+    for (const v of this.vehicles) {
+      if (!v.alive || !v.mesh.visible) continue;
+      const cx = v.x - o.x, cz = v.z - o.z, t = cx * d.x + cz * d.z;
+      if (t > 0 && t < 200 && Math.hypot(cx - d.x * t, cz - d.z * t) < 1.6) { v.hp -= 6; this._dismount(v); if (v.hp <= 0) this._killVehicle(v, p); }
+    }
   }
 
   onKill(victim, killer) {
     if (!victim.alive) return;
-    victim.die();
-    this.tickets[victim.team] = Math.max(0, this.tickets[victim.team] - 1);
-    if (killer && killer !== victim) killer.kills++;
-    const wname = killer ? (killer._lastWeapon || (killer.w && killer.w.name) || '') : '';
-    this.hud.kill(killer, victim, wname, victim.killedByHead);
-    this.killLog = this.killLog || {}; this.killLog[wname] = (this.killLog[wname] || 0) + 1;
-    victim.killedByHead = false;
-    if (killer && killer.isPlayer && victim !== killer) this.stats.kills++;
     if (victim.isPlayer) {
+      victim.die();
+      this.roster[this.controlIdx].alive = false;
+      this.lastSatchels = victim.satchels;
       this.stats.deaths++;
-      this.hud.message(`Killed by ${killer && killer !== victim ? killer.name : 'your own grenade'}`, 3);
-      setTimeout(() => { if (!this.over && !this.player.alive) { document.exitPointerLock && document.exitPointerLock(); this.cb.onPlayerDead(); } }, 2500);
+      this.hud.kill(killer, victim, killer && killer.w ? killer.w.name : '', false);
+      this.hud.message(`${victim.name} is down!`, 2);
+      this.downT = this.time;
+      for (const b of this.bots) if (b.target === victim) { b.target = null; b.visible = false; }
+      return;
     }
+    victim.die();
+    if (victim.team === 'axis') this.garrisonDead++;
+    if (victim.rosterIdx !== undefined) this.roster[victim.rosterIdx].alive = false;
+    if (killer && killer.rosterIdx !== undefined) this.roster[killer.rosterIdx].kills++;
+    if (killer && killer.isPlayer && this.roster[this.controlIdx]) this.roster[this.controlIdx].kills++;
+    if (killer && killer !== victim) killer.kills++;
+    if (killer && killer.isPlayer) this.stats.kills++;
+    this.hud.kill(killer, victim, killer ? (killer._lastWeapon || (killer.w && killer.w.name) || '') : '', victim.killedByHead);
+    if (victim.team === 'axis') this.noise(victim.pos, 25, { team: 'allies' });
+    if (victim.officer && victim.officerMark) victim.officerMark.visible = false;
     for (const b of this.bots) if (b.target === victim) { b.target = null; b.visible = false; }
-    this._killChatter(victim, killer);
   }
-  _killChatter(victim, killer) {
-    const C = this.chatter; if (!C) return;
-    if (killer && !killer.isPlayer && killer.alive && killer.team !== victim.team && Math.random() < 0.5 && C.say(killer, 'kill')) return;
-    const mate = C.nearest(victim.team, victim.pos.x, victim.pos.z, 25, victim);
-    if (mate && Math.random() < 0.6) C.say(mate, 'manDown', { name: victim.name });
+
+  fireRocket(o, d, p) {
+    if (!this.rockets) this.rockets = [];
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 8).rotateX(Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x4a4a3a }));
+    const pos = o.clone().addScaledVector(d, 0.8);
+    mesh.position.copy(pos); this.scene.add(mesh);
+    this.rockets.push({ pos, vel: d.clone().multiplyScalar(85), mesh, t: 0, owner: p, from: o.clone() });
+    for (let i = 0; i < 10; i++) this.effects.smoke.spawn(o.x - d.x, o.y - d.y * 0.5, o.z - d.z, -d.x * 4 + (Math.random() - 0.5) * 2, 0.5, -d.z * 4 + (Math.random() - 0.5) * 2, 1.5, 1.2, 0.75, 0.73, 0.7, 0.5, 0, 1.5, 1);
+    audio.explosion(3, 0, false);
+    if (p.isPlayer) this.stats.shots++;
   }
 
   throwGrenade(origin, vel, owner) {
@@ -728,49 +518,9 @@ export class Battle {
     }
   }
 
-  _playerAir() {
-    if (this.support.air <= 0) { this.hud.message('No air support available', 1.5); return; }
-    const a = this._aimPoint(500);
-    if (!a) { this.hud.message('Invalid target', 1); return; }
-    this.support.air--;
-    this.hud.message('Air strike inbound!', 2.5);
-    // plane flies from our side across the target
-    const ang = Math.atan2(a.x - this.player.pos.x, a.z - this.player.pos.z);
-    const dx = Math.sin(ang), dz = Math.cos(ang);
-    const g = new THREE.Group();
-    const m = new THREE.MeshLambertMaterial({ color: 0x4a5340 });
-    const fus = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.4, 9, 8).rotateX(Math.PI / 2), m); g.add(fus);
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(12, 0.2, 2), m); wing.position.z = 0.5; g.add(wing);
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(4, 0.15, 1.2), m); tail.position.z = -4; g.add(tail);
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.6, 1.2), m); fin.position.set(0, 0.8, -4); g.add(fin);
-    const star = new THREE.Mesh(new THREE.CircleGeometry(0.7, 5).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff })); star.position.set(4, 0.12, 0.5); g.add(star);
-    g.rotation.y = ang;
-    const start = { x: a.x - dx * 400, z: a.z - dz * 400 };
-    g.position.set(start.x, 70, start.z);
-    this.scene.add(g);
-    this.planes.push({ g, x: start.x, z: start.z, dx, dz, tx: a.x, tz: a.z, dropped: 0, t: 0, team: this.playerTeam, sounded: false });
-  }
-
-  _enemySupport(dt) {
-    if (this.enemyArt <= 0) return;
-    this.enemyArtT -= dt;
-    if (this.enemyArtT > 0) return;
-    this.enemyArtT = 80 + this.rng() * 60;
-    // target the flag with the most player-team soldiers around it
-    const enemy = this.playerTeam === 'allies' ? 'axis' : 'allies';
-    let best = null, bn = 2;
-    for (const f of this.world.flags) {
-      const n = this.combatants.filter((c) => c.alive && c.team === this.playerTeam && Math.hypot(c.pos.x - f.x, c.pos.z - f.z) < 25).length;
-      const own = this.combatants.filter((c) => c.alive && c.team === enemy && Math.hypot(c.pos.x - f.x, c.pos.z - f.z) < 20).length;
-      if (n > bn && own < 2) { bn = n; best = f; }
-    }
-    if (!best) { this.enemyArtT = 15; return; }
-    this.enemyArt--;
-    this.callArtillery(enemy, best.x, best.z, 8, 16);
-    this.hud.message('⚠ Enemy artillery incoming!', 3);
-  }
-
-  explode(x, y, z, radius, dmg, owner, big = false, wname) {
+  // The blast itself: effect, sound, suppression and damage to soldiers. explode() adds what the
+  // blast does to vehicles, assets and the AI's nerves.
+  _blast(x, y, z, radius, dmg, owner, big = false, wname) {
     this.effects.explosion(x, y, z, big);
     const c = this.camera.position;
     const d = Math.hypot(x - c.x, y - c.y, z - c.z);
@@ -790,6 +540,36 @@ export class Battle {
       t.damage(dm, owner || null, { x, z });
     }
     if (owner) owner._lastWeapon = null;
+  }
+
+  explode(x, y, z, radius, dmg, owner, big = false, wname) {
+    this._blast(x, y, z, radius, dmg, owner, big, wname);
+    // armour: a shell or grenade landing on (or right by) a vehicle hurts it, mostly through the thin roof and deck
+    for (const v of this.armor) {
+      if (!v.alive || v === owner) continue;
+      const d = Math.hypot(v.pos.x - x, v.pos.z - z), reach = radius + v.T.wid * 0.5;
+      if (d > reach) continue;
+      v.hit(dmg * (big ? 0.55 : 0.3) * (1 - d / reach * 0.7), null, owner);
+    }
+    // everyone nearby gets their head down
+    if (big) {
+      for (const bt of this.bots) if (bt.alive && Math.hypot(bt.pos.x - x, bt.pos.z - z) < 35) { bt.duckUntil = this.time + 5 + Math.random() * 4; bt.suppress = 1; }
+      const near = this.chatter.nearest(Math.random() < 0.5 ? 'axis' : 'allies', x, z, 40);
+      if (near) this.chatter.say(near, 'incoming');
+    }
+    this.noise({ x, y, z }, 160, owner && owner.team ? owner : { team: 'allies' });
+    for (const a of this.world.assets) {
+      if (!a.alive) continue;
+      const d = Math.hypot(a.x - x, a.z - z), reach = radius + a.r * 0.7;
+      if (d > reach) continue;
+      a.hp -= dmg * (1 - (d / reach) * 0.6) * (a.allied ? 0.07 : 1); // dug in and sandbagged against shellfire
+      if (a.hp <= 0) this._destroyAsset(a, owner);
+    }
+    for (const v of this.vehicles) {
+      if (!v.alive || !v.mesh.visible) continue;
+      const d = Math.hypot(v.x - x, v.z - z);
+      if (d < radius + 3) { v.hp -= dmg * (1 - d / (radius + 3)); this._dismount(v); if (v.hp <= 0) this._killVehicle(v, owner); }
+    }
   }
 
   _projectiles(dt) {
@@ -849,67 +629,49 @@ export class Battle {
     this.shells = this.shells.filter((s) => s.t > 0);
     for (const m of this.artyMarks) m.t -= dt;
     this.artyMarks = this.artyMarks.filter((m) => m.t > 0);
-    for (const pl of this.planes) {
-      pl.t += dt;
-      pl.x += pl.dx * 75 * dt; pl.z += pl.dz * 75 * dt;
-      pl.g.position.set(pl.x, 70 - Math.max(0, 1 - Math.abs(Math.hypot(pl.x - pl.tx, pl.z - pl.tz) - 0) / 300) * 30, pl.z);
-      const along = (pl.x - pl.tx) * pl.dx + (pl.z - pl.tz) * pl.dz;
-      if (!pl.sounded && along > -260) { pl.sounded = true; audio.plane(0); }
-      if (pl.dropped < 5 && along > -60 + pl.dropped * 24) {
-        pl.dropped++;
-        const bx = pl.x + pl.dx * 40, bz = pl.z + pl.dz * 40;
-        this.shells.push({ t: 1.2, x: bx + (this.rng() - 0.5) * 8, z: bz + (this.rng() - 0.5) * 8, team: pl.team, whistled: true });
+  }
+
+  // bazooka, Panzerschreck and Panzerfaust rockets in flight
+  _rockets(dt) {
+    const w = this.world, p = this.player;
+    for (const r of this.rockets) {
+      r.t += dt;
+      const step = r.vel.length() * dt;
+      const d = r.vel.clone().normalize();
+      const own = r.owner || p, foe = own.team === 'axis' ? 'allies' : 'axis';
+      const hit = w.raycast(r.pos.x, r.pos.y, r.pos.z, d.x, d.y, d.z, step + 0.2, false, own.isVehicle ? own.obs : null);
+      const armorHit = hit !== Infinity && w.lastHit && w.lastHit.vehicle;
+      const hitBot = this.bots.find((b) => b.alive && b.team === foe && b.rayHit(r.pos, d) && b.rayHit(r.pos, d).t < step);
+      const hitVeh = this.vehicles.find((v) => v.alive && v.mesh.visible && Math.hypot(v.x - r.pos.x, v.z - r.pos.z) < 2.5);
+      r.pos.addScaledVector(r.vel, dt); r.vel.y -= 2 * dt;
+      r.mesh.position.copy(r.pos); r.mesh.lookAt(r.pos.clone().add(r.vel));
+      this.effects.smoke.spawn(r.pos.x, r.pos.y, r.pos.z, 0, 0.3, 0, 0.8, 0.5, 0.7, 0.7, 0.7, 0.4, 0, 1.2, 1);
+      if (hit !== Infinity || hitBot || hitVeh || r.t > 4 || r.pos.y < w.H(r.pos.x, r.pos.z)) {
+        r.done = true; this.scene.remove(r.mesh);
+        const wn = own.isPlayer ? own.w.name : own.launcher ? own.launcher.name : own.team === 'axis' ? 'Panzerfaust' : 'Bazooka';
+        if (armorHit) { own._lastWeapon = wn; armorHit.hit(420, r.from || r.pos, own); this._armorFeedback(armorHit, own); }
+        this.explode(r.pos.x, r.pos.y, r.pos.z, 4.5, 330, own, false, wn);
+        if (hitVeh) { hitVeh.hp -= 200; if (hitVeh.hp <= 0) this._killVehicle(hitVeh, own); }
+        if (own.team === 'allies') { const a = this._assetNear(r.pos, 3); if (a) { a.hp -= 180; if (a.hp <= 0) this._destroyAsset(a, own); } }
       }
-      if (pl.t > 12) { this.scene.remove(pl.g); pl.done = true; }
     }
-    this.planes = this.planes.filter((p) => !p.done);
+    this.rockets = this.rockets.filter((r) => !r.done);
   }
 
-  // ---------- end ----------
-  end(winner, reason) {
-    if (this.over) return;
-    this.over = true;
-    this.winner = winner;
-    this.reason = reason;
-    document.exitPointerLock && document.exitPointerLock();
-    this.player.mouse.left = false;
-    setTimeout(() => this.cb.onEnd(this.result()), 1500);
-  }
-
-  // Convert battle state to campaign casualties.
-  result(forcedWinner) {
-    const att = this.attTeam, def = this.defTeam;
-    const lossA = (this.tickets0[att] - this.tickets[att]) / this.scale;
-    const lossD = (this.tickets0[def] - this.tickets[def]) / this.scale;
-    const cfgAtt = att === 'allies' ? this.cfg.alliedTroops : this.cfg.axisTroops;
-    const cfgDef = def === 'allies' ? this.cfg.alliedTroops : this.cfg.axisTroops;
-    const winner = forcedWinner || this.winner;
-    let attLoss = Math.round(lossA), defLoss = Math.round(lossD);
-    // the losing side's remaining forces are partially destroyed during the retreat
-    if (winner === att) defLoss = Math.round(lossD + (cfgDef - lossD) * 0.4);
-    else attLoss = Math.round(lossA + (cfgAtt - lossA) * 0.25);
-    return {
-      winner, mode: 'fps', reason: this.reason,
-      attLoss: clamp(attLoss, 0, cfgAtt), defLoss: clamp(defLoss, 0, cfgDef),
-      kills: this.stats.kills, deaths: this.stats.deaths, stats: { ...this.stats },
-      tickets: { ...this.tickets }, tickets0: { ...this.tickets0 },
-    };
-  }
-
-  // Player leaves: remaining fight is simulated from the current state.
-  retreatResolve() {
-    const fl = (t) => this.world.flags.filter((f) => f.owner === t).length;
-    const pa = this.tickets[this.attTeam] * (1 + 0.3 * fl(this.attTeam)) * (0.85 + this.rng() * 0.3);
-    const pd = this.tickets[this.defTeam] * (1.25 + 0.3 * fl(this.defTeam)) * (0.85 + this.rng() * 0.3);
-    const winner = pa > pd ? this.attTeam : this.defTeam;
-    const loser = winner === this.attTeam ? this.defTeam : this.attTeam;
-    const lt = this.tickets[loser];
-    this.tickets[winner] = Math.max(1, Math.round(this.tickets[winner] - lt * 0.45));
-    this.tickets[loser] = Math.round(lt * 0.3);
-    this.winner = winner;
-    this.reason = 'You left the field; your commanders fought on.';
-    this.over = true;
-    return this.result(winner);
+  // burning wrecks and destroyed assets keep smoking
+  _fires(dt) {
+    this.fireT = (this.fireT || 0) - dt;
+    if (this.fireT <= 0) {
+      this.fireT = 0.12;
+      for (const f of this.fires) {
+        if ((f.t -= 0.12) <= 0) continue;
+        if (Math.hypot(f.x - this.camera.position.x, f.z - this.camera.position.z) > 450) continue;
+        const ox = f.x + (Math.random() - 0.5) * f.r, oz = f.z + (Math.random() - 0.5) * f.r;
+        this.effects.fire.spawn(ox, f.y, oz, 0, 2 + Math.random() * 2, 0, 0.5 + Math.random() * 0.4, f.big ? 3 : 2, 1, 0.5, 0.15, 0.9, -1, 1.5, 0.5);
+        this.effects.smoke.spawn(ox, f.y + 2, oz, (Math.random() - 0.5) * 0.6, 2.5, (Math.random() - 0.5) * 0.6, 6, 2.5, 0.12, 0.11, 0.1, 0.55, -0.15, 1.8, 0.2);
+      }
+      this.fires = this.fires.filter((f) => f.t > 0);
+    }
   }
 
   dispose() {
@@ -935,3 +697,6 @@ export class Battle {
     this.renderer.clear();
   }
 }
+
+// The mission modules add their methods to Battle.
+Object.assign(Battle.prototype, Forces, Objectives, Actions, Alerts, Artillery, Armor, Convoy, Defense, Landing, DIRECTOR);

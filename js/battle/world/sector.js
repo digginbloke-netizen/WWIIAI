@@ -1,7 +1,7 @@
 // Full-size mission sectors (1 km x 1 km), generated fresh for every operation.
 // Adds sector-generation methods to World.
-import { World, dims } from './world.js';
-import { clamp } from '../util.js';
+import { dims } from './common.js';
+import { clamp } from '../../util.js';
 
 const S = {};
 
@@ -9,7 +9,6 @@ const S = {};
 S._sectorLayout = function () {
   const r = this.rng, cfg = this.cfg, t = cfg.terrain, { HALF } = dims();
   const M = cfg.mission || {};
-  this.flags = []; this.attSign = 1; this.laneX = null;
   this.spawns = { att: { x: 0, z: HALF - 20 }, def: { x: 0, z: -HALF + 20 } };
   const { HN } = dims();
   this.roadMask = new Float32Array(HN * HN);
@@ -52,7 +51,6 @@ S._sectorLayout = function () {
 // ---------- mission sites ----------
 S._placeSites = function (M, beach, coastZ) {
   const r = this.rng, { HALF } = dims();
-  const clampX = (x) => Math.max(-HALF + 60, Math.min(HALF - 60, x));
   const ins = this.insert;
   const free = (x, z, rad, minIns) => Math.hypot(x - ins.x, z - ins.z) > minIns && this.isClear(x, z, rad) &&
     !this.settlements.some((s) => Math.hypot(s.x - x, s.z - z) < s.r + rad * 0.5) && Math.abs(x) < HALF - rad - 20 && z > -HALF + rad + 20 && z < (beach ? coastZ - 140 : HALF - 120);
@@ -433,7 +431,6 @@ S._countryside = function (beach, coastZ) {
   const kind = t === 'farmland' ? 'hedge' : t === 'hills' ? 'stone' : 'fence';
   const p = t === 'farmland' ? 0.85 : t === 'hills' ? 0.55 : 0.35;
   const field = (x, z) => !this.forestAt(x, z) && !inTown(x, z, 15) && !(beach && z > coastZ - 160);
-  const jit = (v) => v + (r() - 0.5) * 16;
   for (let gz = -HALF; gz <= HALF; gz += cell) for (let gx = -HALF; gx <= HALF; gx += cell) {
     for (const [ax, az, bx, bz] of [[gx, gz, gx + cell, gz], [gx, gz, gx, gz + cell]]) {
       if (r() > p) continue;
@@ -572,4 +569,4 @@ S._navPlan = function () {
   if (this.sites.ops) for (const o of this.sites.ops) o.nav = add(o.x, o.z, 8, 'op');
 };
 
-Object.assign(World.prototype, S);
+export const SECTOR = S;

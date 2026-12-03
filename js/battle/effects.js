@@ -158,9 +158,6 @@ export class Effects {
     this.scene.add(d); this.decals.push(d);
     if (this.decals.length > 40) this.scene.remove(this.decals.shift());
   }
-  smokeMarker(x, y, z, color = [0.8, 0.3, 0.3]) {
-    for (let i = 0; i < 4; i++) this.smoke.spawn(x + (Math.random() - 0.5), y + 0.3, z + (Math.random() - 0.5), (Math.random() - 0.5), 1.5 + Math.random(), (Math.random() - 0.5), 3, 1.5, color[0], color[1], color[2], 0.6, -0.2, 1.5, 0.5);
-  }
 
   setWeather(kind) {
     if (kind !== 'rain' && kind !== 'snow') return;

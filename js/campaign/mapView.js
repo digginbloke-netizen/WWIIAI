@@ -1,5 +1,5 @@
 // Canvas renderer for the strategic map.
-import { MAP_W, MAP_H, REGIONS, PROVINCES, PROVINCE_GRID, TERRAIN_INFO, SQ, GRID_COLS, GRID_ROWS } from './data.js';
+import { MAP_W, MAP_H, REGIONS, PROVINCES, PROVINCE_GRID, SQ, GRID_COLS, GRID_ROWS } from './data.js';
 import { getGeo, CELL, GW, GH } from './geo.js';
 import { makeNoise2D } from '../util.js';
 
@@ -126,6 +126,8 @@ export class MapView {
     return getGeo().grid[gy * GW + gx];
   }
 
+  // Draw the campaign map: the base (territory, borders), highlights, sea lanes, the front line,
+  // mission and target markers, attack arrows, unit counters and labels.
   draw(state, supply, extra = {}) {
     this._rebuildBase(state, supply);
     this.t = performance.now() / 1000;
@@ -135,9 +137,19 @@ export class MapView {
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.setTransform(this.scale, 0, 0, this.scale, this.ox, this.oy);
     ctx.drawImage(this.base, 0, 0);
-    const geo = getGeo();
+    this._drawHighlights(extra);
+    this._drawSeaLanes();
+    this._drawFront();
+    this._drawMarkers(state, extra);
+    this._drawArrows(state);
+    this._drawCounters(state);
+    this._drawLabels(state);
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
 
-    // highlight selected / hover region outline via cell fill
+  // hovered and selected sectors, and sectors with Ranger missions
+  _drawHighlights(extra) {
+    const ctx = this.ctx, geo = getGeo();
     const hl = (id, color) => {
       if (id < 0) return;
       ctx.fillStyle = color;
@@ -152,15 +164,19 @@ export class MapView {
       ctx.fillStyle = `rgba(220,60,40,${0.14 + 0.05 * Math.sin(this.t * 3)})`;
       for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) if (set.has(g[gy * GW + gx])) ctx.fillRect(gx * CELL, gy * CELL, CELL, CELL);
     }
+  }
 
-    // sea lanes
+  _drawSeaLanes() {
+    const ctx = this.ctx, geo = getGeo();
     ctx.setLineDash([6, 6]); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(230,230,210,0.5)';
     for (const [a, b] of geo.seaLinks) {
       ctx.beginPath(); ctx.moveTo(REGIONS[a].x, REGIONS[a].y); ctx.lineTo(REGIONS[b].x, REGIONS[b].y); ctx.stroke();
     }
     ctx.setLineDash([]);
+  }
 
-    // the front line
+  _drawFront() {
+    const ctx = this.ctx;
     if (this.frontSegs && this.frontSegs.length) {
       for (const [w, col] of [[5, 'rgba(255,230,200,0.35)'], [2.4, 'rgba(150,25,20,0.95)']]) {
         ctx.strokeStyle = col; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.beginPath();
@@ -168,7 +184,11 @@ export class MapView {
         ctx.stroke();
       }
     }
-    // board missions and strategic targets
+  }
+
+  // mission board numbers and strategic targets (F factory, R rail yard, P fuel plant)
+  _drawMarkers(state, extra) {
+    const ctx = this.ctx;
     if (extra.board) extra.board.forEach((m, k) => {
       const R = REGIONS[m.region];
       const x = R.x - 14, y = R.y - 11 - (k % 2) * 3;
@@ -184,7 +204,11 @@ export class MapView {
       ctx.fillStyle = '#eee'; ctx.font = '8px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(t.status === 'ok' ? (t.type === 'factory' ? 'F' : t.type === 'railyard' ? 'R' : 'P') : '✕', x, y + 0.5);
     }
-    // arrows: planned orders & battles
+  }
+
+  // battles in progress, Allied orders, and German attacks exposed by captured documents
+  _drawArrows(state) {
+    const ctx = this.ctx;
     const arrow = (a, b, color, w = 5, dash = false) => {
       const A = REGIONS[a], B = REGIONS[b];
       const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy);
@@ -215,8 +239,11 @@ export class MapView {
       ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = '#2a2010'; ctx.fillText('⚠', R.x + 15.5, R.y - 10.5); ctx.fillStyle = '#e8b04a'; ctx.fillText('⚠', R.x + 15, R.y - 11);
     }
+  }
 
-    // sector counters: compact unit boxes with strength
+  // sector counters: compact unit boxes with strength, fortification and port
+  _drawCounters(state) {
+    const ctx = this.ctx;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     REGIONS.forEach((r, i) => {
       if (r.hq) return;
@@ -235,6 +262,11 @@ export class MapView {
       for (let k = 0; k < st.fort; k++) { ctx.fillStyle = '#e0c070'; ctx.fillRect(r.x - 6 + k * 4.5, r.y + h / 2 + 1.5, 3.5, 2.5); }
       if (r.port) { ctx.font = '9px serif'; ctx.fillStyle = 'rgba(20,40,70,0.85)'; ctx.fillText('⚓', r.x - 15, r.y + 1); }
     });
+  }
+
+  // province names, England's reserve, grid references and the Ranger company's star
+  _drawLabels(state) {
+    const ctx = this.ctx;
     // province names
     ctx.font = 'italic 600 12px Georgia, serif';
     PROVINCES.forEach((P) => {
@@ -258,7 +290,6 @@ export class MapView {
       for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 ? 2.8 : 6.5; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
       ctx.closePath(); ctx.fill(); ctx.stroke();
     }
-    // compass / legend
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
+
 }

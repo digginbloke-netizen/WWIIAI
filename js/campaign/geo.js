@@ -34,5 +34,3 @@ export function getGeo() {
 }
 
 // every sector of a province, and the province a sector belongs to
-export const provinceOf = (i) => REGIONS[i].prov;
-export const sectorsOf = (p) => PROVINCE_SECTORS[p];

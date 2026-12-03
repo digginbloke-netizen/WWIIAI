@@ -145,22 +145,11 @@ class AudioSys {
   }
   reload() {
     if (!this.ctx) return;
-    const c = this.ctx;
     [0, 0.35, 0.9].forEach((dt) => setTimeout(() => {
       if (!this.ctx) return;
       const out = this._out(0.35, 0);
       this._noiseBurst(out, { f: 3000 - dt * 1000, q: 4, decay: 0.05, gain: 1 });
     }, dt * 1000));
-  }
-  plane(pan = 0) {
-    if (!this.ctx) return;
-    const out = this._out(0.5, pan);
-    const c = this.ctx, t = c.currentTime;
-    const o = c.createOscillator(); o.type = 'sawtooth';
-    o.frequency.setValueAtTime(70, t); o.frequency.linearRampToValueAtTime(110, t + 2); o.frequency.linearRampToValueAtTime(55, t + 5);
-    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 400;
-    const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.6, t + 2); g.gain.exponentialRampToValueAtTime(0.0001, t + 5.5);
-    o.connect(f); f.connect(g); g.connect(out); o.start(t); o.stop(t + 5.6);
   }
   whistle() {
     if (!this.ctx) return;

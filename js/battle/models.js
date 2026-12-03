@@ -54,7 +54,6 @@ function limb(a, b, r, c, rs = 8) {
   return { g: capsule(r, Math.max(0.01, L), rs), c, m };
 }
 function sphere(r, ws = 10, hs = 7) { return new THREE.SphereGeometry(r, ws, hs); }
-function cylX(r1, r2, len, seg = 8) { const g = new THREE.CylinderGeometry(r1, r2, len, seg); g.rotateX(Math.PI / 2); return g; } // along Z
 function roundBox(w, h, d, r = 0.008) {
   const s = new THREE.Shape();
   const x = w / 2 - r, y = h / 2 - r;
@@ -66,14 +65,6 @@ function roundBox(w, h, d, r = 0.008) {
   return g;
 }
 // 2D side profile (x = forward along the gun, y = up) extruded to thickness `w`; result points down -Z.
-function profile(pts, w, bevel = 0.006) {
-  const s = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
-  const g = new THREE.ExtrudeGeometry(s, { depth: w - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 4 });
-  g.translate(0, 0, -(w - bevel * 2) / 2);
-  g.rotateY(Math.PI / 2); // shape +x -> world -z (forward)
-  return g;
-}
-const at = (g, x, y, z) => { const c = g.clone(); c.translate(x, y, z); return c; };
 
 // ---------- soldiers ----------
 // US: M1941 field jacket, olive-drab wool trousers, canvas leggings and brown boots, M1 helmet,
@@ -277,7 +268,6 @@ export function soldierGeometry(team, cls, variant = 0) {
     up.push(onBody(prof, new THREE.CylinderGeometry(0.014, 0.014, 0.22, 6), 0x6a5034, BY + 0.06, -1.45, 0.05, { rz: 0.25 }));
     up.push(onBody(prof, roundBox(0.028, 0.3, 0.018, 0.006), 0x1e1c1a, BY - 0.1, -1.2, 0.05, { rz: 0.12 }));   // bayonet scabbard
     // fluted gas-mask canister slung on the back
-    const can = [];
     up.push({ g: new THREE.CylinderGeometry(0.056, 0.056, 0.25, 14), c: 0x56604e, p: [0.07, 0.17, -0.17], r: [0.15, 0, 0.35] });
     for (let k = 0; k < 4; k++) up.push({ g: new THREE.TorusGeometry(0.057, 0.005, 4, 14), c: 0x4c5545, p: [0.07 + Math.sin(-0.35) * (k - 1.5) * 0.05 * -1, 0.17 + (k - 1.5) * 0.047, -0.17 + (k - 1.5) * 0.007], r: [Math.PI / 2 + 0.15, 0, 0.35] });
     up.push({ g: new THREE.CylinderGeometry(0.058, 0.058, 0.03, 14), c: 0x4c5545, p: [0.12, 0.28, -0.155], r: [0.15, 0, 0.35] });

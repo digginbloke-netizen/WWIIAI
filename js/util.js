@@ -13,9 +13,7 @@ export function mulberry32(seed) {
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
-export const randInt = (a, b) => Math.floor(rand(a, b + 1));
 export const pick = (arr, r = Math.random) => arr[Math.floor(r() * arr.length)];
-export const dist2 = (ax, az, bx, bz) => (ax - bx) * (ax - bx) + (az - bz) * (az - bz);
 
 export function angleDiff(a, b) {
   let d = b - a;

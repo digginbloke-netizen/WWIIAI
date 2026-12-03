@@ -3,8 +3,8 @@
 //  - Coarse grid (NAV m): flow fields and A* run here; moving between two coarse cells is only
 //    allowed if the straight line between their centres is clear on the fine grid.
 // Paths are smoothed by string-pulling against the fine grid.
-import { World, dims } from './world.js';
-import { clamp } from '../util.js';
+import { dims } from './common.js';
+import { clamp } from '../../util.js';
 
 const FS = 1;            // fine cell size (m)
 const BODY = 0.38;       // padding: soldier radius
@@ -36,7 +36,7 @@ class Heap {
 const N = {};
 
 N._buildNav = function () {
-  const { HALF, NAV, NN, EXT, CS, CN } = dims();
+  const { HALF, NAV, NN } = dims();
   // ---- fine occupancy grid ----
   const FN = Math.ceil((HALF * 2) / FS);
   this.FN = FN;
@@ -110,14 +110,10 @@ N._buildNav = function () {
   }
   this.comp = comp; this.mainComp = bestC;
   this._indexBuildings();
-  // targets & flow fields (as before)
-  if (this.navPoints) {
-    for (const p of this.navPoints) this._snapMain(p);
-    this.extraTargets = this.navPoints;
-    this.navPoints.forEach((p, k) => (p.idx = this.flags.length + k));
-  }
-  for (const f of this.flags) this._snapMain(f);
-  this.targets = [...this.flags, ...(this.extraTargets || [])];
+  // navigation targets (strongpoints, assets, sites, waypoints), each with its own flow field
+  for (const p of this.navPoints) this._snapMain(p);
+  this.navPoints.forEach((p, k) => (p.idx = k));
+  this.targets = [...this.navPoints];
   this.flow = this.targets.map((f) => this._dijkstra(f.x, f.z));
   this._pathQ = [];
   this._astar = null;
@@ -282,13 +278,6 @@ N.flowTarget = function (x, z, f) {
   const t = this.targets[f];
   return { x: t.x, z: t.z, end: true };
 };
-// kept for older callers
-N.flowDir = function (x, z, f) {
-  const t = this.flowTarget(x, z, f);
-  const dx = t.x - x, dz = t.z - z, L = Math.hypot(dx, dz) || 1;
-  return [dx / L, dz / L];
-};
-
 // A* between two points on the coarse grid, smoothed on the fine grid.
 // Returns a list of {x, z} waypoints (excluding the start) or null.
 N.findPath = function (x0, z0, x1, z1, maxExpand = 9000) {
@@ -377,4 +366,4 @@ N.steer = function (x, z, dx, dz) {
   return [nx / L, nz / L];
 };
 
-Object.assign(World.prototype, N);
+export const NAVIGATION = N;

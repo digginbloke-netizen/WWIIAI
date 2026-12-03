@@ -1,4 +1,4 @@
-// In-battle HUD: crosshair, health, ammo, tickets, flags, minimap, kill feed, scoreboard.
+// In-battle HUD: crosshair, health, ammo, objectives, squad, minimap, kill feed, news, scoreboard.
 import { HALF } from './world.js';
 
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -12,14 +12,7 @@ export class HUD {
       <div id="xhair"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><b></b></div>
       <div id="hitm"></div>
       <div id="dmgdir"></div>
-      <div id="topbar">
-        <div class="tk ally"><span class="nm">ALLIES</span><div class="bar"><i></i></div><b></b></div>
-        <div id="flagsHud"></div>
-        <div class="tk axis"><b></b><div class="bar"><i></i></div><span class="nm">AXIS</span></div>
-      </div>
-      <div id="timer"></div>
       <div id="centerMsg"></div>
-      <div id="capture"><span></span><div class="bar"><i></i></div></div>
       <canvas id="minimap" width="200" height="200"></canvas>
       <div id="killfeed"></div>
       <div id="objectives"></div>
@@ -31,7 +24,7 @@ export class HUD {
       <div id="squadHud"></div>
       <div id="status"><div class="hp"><span>HEALTH</span><div class="bar"><i></i></div></div><div class="st"><div class="bar"><i></i></div></div></div>
       <div id="weapon"><div class="wn"></div><div class="am"><b></b> / <span></span></div><div class="gr"></div><div class="sp"></div></div>
-      <div id="help">${battle.isMission ? 'WASD move · Shift sprint · C crouch · RMB aim · R reload · G grenade · F demo charge · E interact/extract · Q squad hold/follow · H medkit · B radio · M sector map · Esc menu' : 'WASD move · Shift sprint · C crouch · Space jump · RMB aim · R reload · G grenade · B artillery · V air strike · Tab score · M map · Esc menu'}</div>
+      <div id="help">WASD move · Shift sprint · C crouch · RMB aim · R reload · G grenade · F demo charge · E interact/extract · Q squad hold/follow · H medkit · B radio · M sector map · Tab score · Esc menu</div>
       <div id="scoreboard"></div>`;
     this.$ = (s) => root.querySelector(s);
     this.feed = [];
@@ -44,12 +37,12 @@ export class HUD {
 
   _mapBase() {
     const w = this.b.world;
-    const R = w.big ? 1024 : 240;
+    const R = 1024;
     const c = document.createElement('canvas'); c.width = R; c.height = R;
     const g = c.getContext('2d');
     const s = R / (HALF * 2);
     this.baseScale = s;
-    g.fillStyle = w.cfg.winter ? '#a9b0b6' : w.cfg.terrain === 'beach' && !w.big ? '#7d7458' : '#4b5636';
+    g.fillStyle = w.cfg.winter ? '#a9b0b6' : '#4b5636';
     g.fillRect(0, 0, R, R);
     if (w.water) { g.fillStyle = '#3d5a66'; g.fillRect(0, (92 + w.waterOffset() + HALF) * s, R, R); }
     if (w.roads) {
@@ -90,32 +83,7 @@ export class HUD {
     // fades
     if (this.msgT > 0) { this.msgT -= dt; if (this.msgT <= 0) this.$('#centerMsg').style.opacity = 0; }
     if (this.hitT > 0) { this.hitT -= dt; if (this.hitT <= 0) this.$('#hitm').style.opacity = 0; }
-    if (b.isMission) this._mission();
-    // tickets
-    const T = b.tickets, T0 = b.tickets0;
-    const ta = this.$('.tk.ally'), tx = this.$('.tk.axis');
-    ta.querySelector('b').textContent = T.allies; tx.querySelector('b').textContent = T.axis;
-    ta.querySelector('i').style.width = (100 * T.allies / T0.allies) + '%';
-    tx.querySelector('i').style.width = (100 * T.axis / T0.axis) + '%';
-    // flags
-    this.$('#flagsHud').innerHTML = b.world.flags.map((f) => {
-      const c = f.owner === 'allies' ? 'ally' : f.owner === 'axis' ? 'axis' : 'neu';
-      const pr = Math.abs(f.progress);
-      const pc = f.progress > 0 ? 'ally' : 'axis';
-      return `<div class="fl ${c}${f.contested ? ' cont' : ''}"><b>${f.letter}</b><i class="${pc}" style="height:${pr * 100}%"></i></div>`;
-    }).join('');
-    const tl = Math.max(0, b.timeLimit - b.time);
-    this.$('#timer').textContent = `${Math.floor(tl / 60)}:${String(Math.floor(tl % 60)).padStart(2, '0')}`;
-    // capture status
-    const cap = this.$('#capture');
-    const f = p.alive ? b.world.flags.find((f) => Math.hypot(f.x - p.pos.x, f.z - p.pos.z) < f.radius) : null;
-    if (f) {
-      cap.style.display = 'block';
-      const mine = f.owner === p.team;
-      cap.querySelector('span').textContent = f.contested ? `CONTESTED ${f.letter}` : mine ? `HOLDING ${f.letter}` : `CAPTURING ${f.letter}`;
-      cap.querySelector('i').style.width = (Math.abs(f.progress) * 100) + '%';
-      cap.querySelector('i').className = f.progress > 0 ? 'ally' : 'axis';
-    } else cap.style.display = 'none';
+    this._mission();
     // player status
     if (p.alive) {
       this.$('#status .hp i').style.width = Math.max(0, p.health) + '%';
@@ -125,7 +93,7 @@ export class HUD {
       this.$('#weapon .am b').textContent = p.reloadT > 0 ? '--' : p.mag;
       this.$('#weapon .am span').textContent = p.ammo;
       this.$('#weapon .gr').textContent = `Grenades ${'●'.repeat(p.grenades)}${'○'.repeat(Math.max(0, 3 - p.grenades))}`;
-      this.$('#weapon .sp').innerHTML = b.isMission ? `${b.support.art ? `[B] Artillery ×${b.support.art} · ` : ''}[F] Demo charges ${'■'.repeat(p.satchels || 0)} · [Q] Squad ${b.squadHold ? 'HOLD' : 'FOLLOW'}` : `[B] Artillery ×${b.support.art} · [V] Air ×${b.support.air}`;
+      this.$('#weapon .sp').innerHTML = `${b.support.art ? `[B] Artillery ×${b.support.art} · ` : ''}[F] Demo charges ${'■'.repeat(p.satchels || 0)} · [Q] Squad ${b.squadHold ? 'HOLD' : 'FOLLOW'}`;
       const sp = (p.w.spread + p.bloom * 0.02 + (p.moving ? p.w.moveSpread : 0)) * (1 - p.ads * 0.65);
       const gap = 6 + sp * 600;
       const xh = this.$('#xhair');
@@ -152,7 +120,7 @@ export class HUD {
     const S = big ? 560 : 200;
     if (this.mm.width !== S) { this.mm.width = S; this.mm.height = S; this.mm.classList.toggle('big', big); }
     // on full sectors the small map follows the player; M shows the whole sector
-    const local = w.big && !big;
+    const local = !big;
     const span = local ? 340 : HALF * 2;
     const cx = local ? p.pos.x : 0, cz = local ? p.pos.z : 0;
     const sc = S / span;
@@ -163,29 +131,22 @@ export class HUD {
     g.drawImage(this.mapBase, (cx - span / 2 + HALF) * bs, (cz - span / 2 + HALF) * bs, span * bs, span * bs, 0, 0, S, S);
     g.globalAlpha = 1;
     g.font = `bold ${big ? 13 : 10}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    for (const f of w.flags) {
-      g.beginPath(); g.arc(X(f.x), Z(f.z), f.radius * sc, 0, 6.28);
-      g.fillStyle = f.owner === 'allies' ? 'rgba(70,130,220,0.35)' : f.owner === 'axis' ? 'rgba(200,60,50,0.35)' : 'rgba(230,230,230,0.25)';
-      g.fill(); g.strokeStyle = '#eee'; g.lineWidth = 1; g.stroke();
-      g.fillStyle = '#fff'; g.fillText(f.letter, X(f.x), Z(f.z));
+    // mission markers
+    g.strokeStyle = '#7dff8a'; g.lineWidth = 2; g.strokeRect(X(w.exfil.x) - 6, Z(w.exfil.z) - 6, 12, 12);
+    g.fillStyle = '#7dff8a'; g.fillText('EXFIL', X(w.exfil.x), Z(w.exfil.z) - 12);
+    for (const a of w.assets) {
+      if (!a.known && !a.primary) continue;
+      const x = X(a.x), z = Z(a.z);
+      g.fillStyle = !a.alive ? '#555' : a.allied ? '#7dff8a' : a.primary ? '#ffd04a' : '#ff8a5a';
+      g.beginPath(); g.moveTo(x, z - 7); g.lineTo(x + 7, z); g.lineTo(x, z + 7); g.lineTo(x - 7, z); g.closePath(); g.fill();
+      g.strokeStyle = '#000'; g.lineWidth = 1; g.stroke();
     }
-    if (b.isMission) {
-      g.strokeStyle = '#7dff8a'; g.lineWidth = 2; g.strokeRect(X(w.exfil.x) - 6, Z(w.exfil.z) - 6, 12, 12);
-      g.fillStyle = '#7dff8a'; g.fillText('EXFIL', X(w.exfil.x), Z(w.exfil.z) - 12);
-      for (const a of w.assets) {
-        if (!a.known && !a.primary) continue;
-        const x = X(a.x), z = Z(a.z);
-        g.fillStyle = !a.alive ? '#555' : a.allied ? '#7dff8a' : a.primary ? '#ffd04a' : '#ff8a5a';
-        g.beginPath(); g.moveTo(x, z - 7); g.lineTo(x + 7, z); g.lineTo(x, z + 7); g.lineTo(x - 7, z); g.closePath(); g.fill();
-        g.strokeStyle = '#000'; g.lineWidth = 1; g.stroke();
-      }
-      if (w.sites.ops) w.sites.ops.forEach((o, i) => { g.strokeStyle = o.done ? '#555' : '#7fd0ff'; g.lineWidth = 2; g.beginPath(); g.arc(X(o.x), Z(o.z), 7, 0, 6.28); g.stroke(); g.fillStyle = '#7fd0ff'; g.fillText(String(i + 1), X(o.x), Z(o.z)); });
-      if (w.sites.hq) { g.fillStyle = '#ffd04a'; g.fillText('HQ', X(w.sites.hq.x), Z(w.sites.hq.z)); }
-      if (w.sites.pow) { g.fillStyle = '#9fe0a0'; g.fillText('POW', X(w.sites.pow.x), Z(w.sites.pow.z)); }
-      if (w.sites.defend) { const d = w.sites.defend; g.strokeStyle = '#7fd0ff'; g.lineWidth = 2; g.beginPath(); g.arc(X(d.x), Z(d.z), 8, 0, 6.28); g.stroke(); g.fillStyle = '#7fd0ff'; g.fillText('HOLD', X(d.x), Z(d.z) - 12); }
-      if (w.sites.convoy) { g.strokeStyle = 'rgba(255,208,74,0.5)'; g.setLineDash([4, 4]); g.lineWidth = 2; g.beginPath(); w.sites.convoy.forEach(([x, z], i) => (i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z)))); g.stroke(); g.setLineDash([]); }
-      for (const v of b.vehicles || []) if (v.mesh.visible && (v.alive ? Math.hypot(v.x - p.pos.x, v.z - p.pos.z) < 250 : true)) { g.fillStyle = v.alive ? '#ffd04a' : '#555'; g.fillRect(X(v.x) - 4, Z(v.z) - 3, 8, 6); }
-    }
+    if (w.sites.ops) w.sites.ops.forEach((o, i) => { g.strokeStyle = o.done ? '#555' : '#7fd0ff'; g.lineWidth = 2; g.beginPath(); g.arc(X(o.x), Z(o.z), 7, 0, 6.28); g.stroke(); g.fillStyle = '#7fd0ff'; g.fillText(String(i + 1), X(o.x), Z(o.z)); });
+    if (w.sites.hq) { g.fillStyle = '#ffd04a'; g.fillText('HQ', X(w.sites.hq.x), Z(w.sites.hq.z)); }
+    if (w.sites.pow) { g.fillStyle = '#9fe0a0'; g.fillText('POW', X(w.sites.pow.x), Z(w.sites.pow.z)); }
+    if (w.sites.defend) { const d = w.sites.defend; g.strokeStyle = '#7fd0ff'; g.lineWidth = 2; g.beginPath(); g.arc(X(d.x), Z(d.z), 8, 0, 6.28); g.stroke(); g.fillStyle = '#7fd0ff'; g.fillText('HOLD', X(d.x), Z(d.z) - 12); }
+    if (w.sites.convoy) { g.strokeStyle = 'rgba(255,208,74,0.5)'; g.setLineDash([4, 4]); g.lineWidth = 2; g.beginPath(); w.sites.convoy.forEach(([x, z], i) => (i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z)))); g.stroke(); g.setLineDash([]); }
+    for (const v of b.vehicles || []) if (v.mesh.visible && (v.alive ? Math.hypot(v.x - p.pos.x, v.z - p.pos.z) < 250 : true)) { g.fillStyle = v.alive ? '#ffd04a' : '#555'; g.fillRect(X(v.x) - 4, Z(v.z) - 3, 8, 6); }
     for (const s of b.bots) {
       if (!s.alive) continue;
       if (s.role === 'follow') { g.fillStyle = s.unarmed ? '#c8ffc8' : '#7dff8a'; g.beginPath(); g.arc(X(s.pos.x), Z(s.pos.z), 3, 0, 6.28); g.fill(); continue; }
@@ -233,8 +194,6 @@ export class HUD {
 
   _mission() {
     const b = this.b;
-    this.$('#topbar').style.display = 'none';
-    this.$('#timer').style.display = 'none';
     const rows = [`<div class="obh">${b.stealth ? '<span class="stealth">UNDETECTED</span>' : '<span class="alarm">SPOTTED</span>'}</div>`];
     for (const [txt, done] of b.objectiveText()) rows.push(`<div class="${done ? 'done' : ''}">${txt}</div>`);
     const extra = b.world.assets.filter((a) => !a.sub && !a.primary && !a.allied && a.known);
@@ -262,7 +221,7 @@ export class HUD {
     el.style.display = 'flex';
     const row = (s) => `<tr class="${s.isPlayer ? 'me' : ''} ${s.alive ? '' : 'deadr'}"><td>${esc(s.name)}</td><td>${s.kills}</td><td>${s.deaths}</td></tr>`;
     const side = (team) => [...b.bots.filter((s) => s.team === team), ...(b.player.team === team ? [b.player] : [])].sort((a, c) => c.kills - a.kills);
-    const tbl = (team, title) => `<div><h3>${title} — ${b.tickets[team]} tickets</h3><table><tr><th>Name</th><th>K</th><th>D</th></tr>${side(team).slice(0, 26).map(row).join('')}</table></div>`;
+    const tbl = (team, title) => `<div><h3>${title} — ${side(team).filter((s) => s.alive).length} in action</h3><table><tr><th>Name</th><th>K</th><th>D</th></tr>${side(team).slice(0, 26).map(row).join('')}</table></div>`;
     el.innerHTML = tbl('allies', 'Allies') + tbl('axis', 'Wehrmacht');
   }
 }

@@ -92,27 +92,50 @@ Every new campaign opens with the landing, and you can't skip it. You and your R
 ## Code layout
 
 ```
-js/main.js                 app flow (title → campaign → battle → campaign)
-js/campaign/data.js        provinces, the sector grid built from them, terrain, weather
-js/campaign/geo.js         sector adjacency and sea lanes
-js/campaign/campaign.js    rules, supply, Allied and German AI, assets, mission configs
-js/campaign/front.js       real-time front: daily battle rounds, operations, live sabotage effects
-js/campaign/mapView.js     canvas map renderer
-js/campaign/campaignUI.js  sector intel, squad roster, live battles, front clock
-js/battle/world.js         procedural battlefield, collision, line of sight, navigation
-js/battle/soldier.js       soldier models and bot AI
-js/battle/player.js        first-person controller and view model
-js/battle/battle.js        teams, flags, commanders, combat, support
-js/battle/effects.js       particles, tracers, explosions, weather
-js/battle/hud.js           HUD, minimap, kill feed, scoreboard
-js/battle/chatter.js       battle chatter: English/German shouted lines as subtitles
-js/battle/director.js      operations director: AI squads with their own objectives for both sides
-js/battle/vehicles.js      armour: Sherman, Panzer IV, SdKfz 251 models, driving, gunnery and angled armour
-js/battle/mission.js       Ranger operation: AI groups with hidden objectives, artillery batteries, mission types, local alerts, convoy, extraction
-js/battle/sector.js        1 km sector generator: settlements, roads, fields, woods, trench lines, mission sites
-js/battle/nav.js           AI navigation: 1 m occupancy grid, flow fields, A* with path smoothing, local steering, building doors and firing posts
-js/battle/guns.js          weapon models with iron-sight geometry
-js/battle/models.js        soldiers, foliage, props and enemy-asset models
-js/campaign/ops.js         mission board, strategic economy, points, quartermaster, career
-js/audio.js                synthesized sound
+js/main.js                   app flow: title → campaign map → mission → debrief → map
+js/audio.js                  synthesized sound
+js/util.js                   small helpers (random numbers, noise, clamping)
+
+js/campaign/data.js          provinces, the sector grid built from them, terrain, weather
+js/campaign/geo.js           sector adjacency and sea lanes
+js/campaign/campaign.js      campaign state and save, supply, the Allied and German commanders, events, squad, assets
+js/campaign/front.js         the real-time front: daily battle rounds, intel, major offensives, weekly income
+js/campaign/ops.js           mission board, mission outcomes, strategic economy, points, quartermaster, career
+js/campaign/mapView.js       the campaign map (canvas)
+js/campaign/campaignUI.js    side panel: sector cards, logistics, mission board, squad, shop, logbook
+
+js/battle/battle.js          the battle engine: scene, render loop, input, per-frame update, combat
+js/battle/mission/           what a mission is made of (each adds its methods to Battle):
+  forces.js                    who is in the sector, the Ranger squad, deployment, take-over, pruning
+  objectives.js                mission goals, destroying assets, the armies' hidden objectives, result
+  actions.js                   the player's keys, demolition charges, prompts
+  alerts.js                    shouts, noise, who has seen whom
+  artillery.js                 batteries and their fire missions
+  armor.js                     tanks, half-tracks, anti-tank fire
+  convoy.js, defense.js, landing.js   the ambush convoy, defense waves, the D-Day landing
+  director.js                  the operations director: both armies' own squads and objectives
+  common.js                    shared constants
+js/battle/world.js           the battlefield core: obstacles, collision, line of sight, ray casts
+js/battle/world/             the rest of the battlefield (each adds its methods to World):
+  common.js                    dimensions and geometry batching
+  terrain.js                   height field and ground meshes
+  sector.js                    the 1 km sector layout: settlements, roads, fields, woods, trench lines, mission sites
+  structures.js                walk-in houses, bunkers, sandbags, hedgerows, trees, wrecks, enemy assets
+  meshes.js                    materials and the meshes that draw everything
+  nav.js                       AI navigation: occupancy grid, flow fields, A*, steering, doors and firing posts
+js/battle/soldier.js         soldier models and the AI soldier
+js/battle/player.js          first-person controller and view model
+js/battle/vehicles.js        armour: Sherman, Panzer IV, SdKfz 251 models, driving, gunnery, angled armour
+js/battle/weapons.js         weapon and class stats, difficulty
+js/battle/guns.js            weapon models with iron-sight geometry
+js/battle/models.js          soldiers, foliage, props and enemy-asset models
+js/battle/textures.js        generated and photo textures
+js/battle/effects.js         particles, tracers, explosions, weather
+js/battle/hud.js             HUD, minimap, kill feed, scoreboard
+js/battle/chatter.js         battle chatter: English/German shouted lines as subtitles
+js/battle/gfx.js             graphics presets
 ```
+
+Classes are split over several files with a "mixin" pattern: a file exports an object of methods
+and `Object.assign(Battle.prototype, ...)` (or `World.prototype`) adds them to the class, so inside
+those methods `this` is the battle (or the world), exactly as in the class itself.

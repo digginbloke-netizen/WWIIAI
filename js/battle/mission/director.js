@@ -2,9 +2,9 @@
 // objectives. Allied assaults, engineer sabotage teams, recon patrols, forward observers and
 // reinforcements; German reinforcement columns, counterattacks, trench raids (Stosstrupps),
 // observers, security patrols and supply parties. What they achieve feeds the strategic battle.
-import { clamp } from '../util.js';
-import { HALF } from './world.js';
-import { ASSET_TYPES } from '../campaign/data.js';
+import { clamp } from '../../util.js';
+import { HALF } from '../world.js';
+import { ASSET_TYPES } from '../../campaign/data.js';
 
 // squad make-up; the anti-tank man (bazooka / Panzerschrek) joins squads of five or more
 const MIX = ['rifleman', 'rifleman', 'assault', 'support', 'bazooka', 'rifleman', 'assault'];
@@ -281,98 +281,108 @@ D._report = function (text, type, minor = false) {
   d.newsT = this.time;
   if (this.cb.onNews) this.cb.onNews(text, type);
 };
+// Each running operation, about once a second: has it arrived, met up, done its job or been wiped out?
 D._dirOps = function (dt) {
-  const w = this.world;
-  for (const op of this.dir.ops) {
-    if (op.state === 'over') continue;
-    if (op.sq2 && !op.sq.members.some((b) => b.alive)) { op.sq = op.sq2; op.sq2 = null; if (op.obj) op.obj.squad = op.sq; }
-    const sq = op.sq, alive = sq.members.filter((b) => b.alive);
-    const armorUp = op.vehicles && op.vehicles.some((v) => v.alive && !(v.riders && v.unloaded));
-    if (!alive.length && armorUp) continue; // the infantry are still riding in, or the tank fights on alone
-    if (!alive.length) {
-      if (op.state === 'move' && !sq.members.some((b) => b.retired) && !sq.anyRetired) {
-        if (op.type === 'assault' || op.type === 'armor') this._report(`An Allied assault on a German position has been beaten back`, 'bad', true);
-        if (op.type === 'panzer') this._report(`A German armoured counterattack has been stopped`, 'good', true);
-        if (op.type === 'counterattack' || (op.type === 'rendezvous' && op.team === 'axis')) this._report(`A German counterattack has been thrown back`, 'good', true);
-        if (op.type === 'rendezvous' && op.team === 'allies') this._report(`An Allied assault on a German position has been beaten back`, 'bad', true);
-        if (op.type === 'sabotage') this._report(`An Allied engineer team was wiped out before reaching its target`, 'bad', true);
-      }
-      op.state = 'over'; sq.mobile = false; continue;
+  for (const op of this.dir.ops) if (op.state !== 'over') this._opTick(op, dt);
+};
+D._opTick = function (op, dt) {
+  if (op.sq2 && !op.sq.members.some((b) => b.alive)) { op.sq = op.sq2; op.sq2 = null; if (op.obj) op.obj.squad = op.sq; }
+  const sq = op.sq, alive = sq.members.filter((b) => b.alive);
+  const armorUp = op.vehicles && op.vehicles.some((v) => v.alive && !(v.riders && v.unloaded));
+  if (!alive.length && armorUp) return; // the infantry are still riding in, or the tank fights on alone
+  if (!alive.length) { this._opWipedOut(op); return; }
+  switch (op.type) {
+    case 'assault': case 'counterattack': case 'armor': case 'panzer':
+      if (op.obj && op.obj.done) { op.state = 'over'; sq.mobile = false; this._setRole(sq, 'guard'); }
+      break;
+    case 'reinforce': case 'defend': this._opArrive(op, alive); break;
+    case 'garrison': this._opGarrison(op, alive); break;
+    case 'rendezvous': this._opRendezvous(op); break;
+    case 'fo': op.active = near(alive[0].pos, op.target) < 18; break; // observers spot for their guns once in position
+    case 'sabotage': this._opSabotage(op, alive, dt); break;
+    default: this._opRoute(op, alive); // route operations: recon, probe, patrol, supply
+  }
+  if (op.type !== 'fo' && this.time - op.t0 > 600 && op.state === 'move' && sq.role === 'route') this._retireFar(sq); // stragglers
+};
+// the whole squad is gone: news if it died on the way, and the operation is over
+D._opWipedOut = function (op) {
+  const sq = op.sq;
+  if (op.state === 'move' && !sq.members.some((b) => b.retired) && !sq.anyRetired) {
+    if (op.type === 'assault' || op.type === 'armor') this._report(`An Allied assault on a German position has been beaten back`, 'bad', true);
+    if (op.type === 'panzer') this._report(`A German armoured counterattack has been stopped`, 'good', true);
+    if (op.type === 'counterattack' || (op.type === 'rendezvous' && op.team === 'axis')) this._report(`A German counterattack has been thrown back`, 'good', true);
+    if (op.type === 'rendezvous' && op.team === 'allies') this._report(`An Allied assault on a German position has been beaten back`, 'bad', true);
+    if (op.type === 'sabotage') this._report(`An Allied engineer team was wiped out before reaching its target`, 'bad', true);
+  }
+  op.state = 'over'; sq.mobile = false;
+};
+// reinforcements and defenders: fold into the depleted garrison, or take up guard, on arrival
+D._opArrive = function (op, alive) {
+  const sq = op.sq, lead = alive[0];
+  if (near(lead.pos, op.target) < (op.target.r || op.target.radius || 10) + 6) {
+    if (op.join) { // fold into the depleted garrison
+      for (const b of alive) { b.squad = op.join; b.squadRef = op.join; b.role = op.join.role; b.holdPt = null; op.join.members.push(b); }
+      sq.members = []; op.join.full = Math.max(op.join.full, op.join.members.filter((b) => b.alive).length);
+    } else this._setRole(sq, 'guard');
+    op.state = 'over'; sq.mobile = false;
+  }
+};
+// a squad moving into a house: in position once most of it is inside
+D._opGarrison = function (op, alive) {
+  const w = this.world, sq = op.sq;
+  const inside = alive.filter((b) => w.bldAt(b.pos.x, b.pos.z) === op.bld).length;
+  if (inside >= Math.max(1, Math.ceil(alive.length * 0.6)) || this.time - op.t0 > 420) { op.state = 'over'; sq.mobile = false; }
+};
+// two squads meet at a village, then attack together
+D._opRendezvous = function (op) {
+  const w = this.world, sq = op.sq;
+  if (op.state === 'act') { if (op.obj && op.obj.done) { op.state = 'over'; sq.mobile = false; this._setRole(sq, 'guard'); } return; }
+  const B = w.buildings[op.bld];
+  const there = (q) => { const a = q.members.filter((b) => b.alive); return a.length > 0 && a.filter((b) => Math.hypot(b.pos.x - B.cx, b.pos.z - B.cz) < 20).length >= Math.ceil(a.length * 0.6); };
+  const a1 = there(sq), a2 = !op.sq2 || there(op.sq2);
+  if ((a1 || a2) && op.metT === undefined) op.metT = this.time;
+  if ((a1 && a2) || (op.metT !== undefined && this.time - op.metT > 150) || this.time - op.t0 > 480) {
+    // linked up: one force, on to the objective
+    if (op.sq2) {
+      for (const b of op.sq2.members) if (b.alive) { b.squad = sq; b.squadRef = sq; sq.members.push(b); }
+      op.sq2.members = []; op.sq2.mobile = false; op.sq2 = null;
     }
-    const lead = alive[0];
-    switch (op.type) {
-      case 'assault': case 'counterattack': case 'armor': case 'panzer':
-        if (op.obj && op.obj.done) { op.state = 'over'; sq.mobile = false; this._setRole(sq, 'guard'); }
-        break;
-      case 'reinforce': case 'defend': {
-        if (near(lead.pos, op.target) < (op.target.r || op.target.radius || 10) + 6) {
-          if (op.join) { // fold into the depleted garrison
-            for (const b of alive) { b.squad = op.join; b.squadRef = op.join; b.role = op.join.role; b.holdPt = null; op.join.members.push(b); }
-            sq.members = []; op.join.full = Math.max(op.join.full, op.join.members.filter((b) => b.alive).length);
-          } else this._setRole(sq, 'guard');
-          op.state = 'over'; sq.mobile = false;
-        }
-        break;
-      }
-      case 'garrison': {
-        // in position once most of the squad is inside
-        const inside = alive.filter((b) => w.bldAt(b.pos.x, b.pos.z) === op.bld).length;
-        if (inside >= Math.max(1, Math.ceil(alive.length * 0.6)) || this.time - op.t0 > 420) { op.state = 'over'; sq.mobile = false; }
-        break;
-      }
-      case 'rendezvous': {
-        if (op.state === 'act') { if (op.obj && op.obj.done) { op.state = 'over'; sq.mobile = false; this._setRole(sq, 'guard'); } break; }
-        const B = w.buildings[op.bld];
-        const there = (q) => { const a = q.members.filter((b) => b.alive); return a.length > 0 && a.filter((b) => Math.hypot(b.pos.x - B.cx, b.pos.z - B.cz) < 20).length >= Math.ceil(a.length * 0.6); };
-        const a1 = there(sq), a2 = !op.sq2 || there(op.sq2);
-        if ((a1 || a2) && op.metT === undefined) op.metT = this.time;
-        if ((a1 && a2) || (op.metT !== undefined && this.time - op.metT > 150) || this.time - op.t0 > 480) {
-          // linked up: one force, on to the objective
-          if (op.sq2) {
-            for (const b of op.sq2.members) if (b.alive) { b.squad = sq; b.squadRef = sq; sq.members.push(b); }
-            op.sq2.members = []; op.sq2.mobile = false; op.sq2 = null;
-          }
-          const t = op.target;
-          this._setRole(sq, 'assault', t.nav ? t.nav.idx : w.targets.indexOf(t));
-          op.state = 'act';
-          if (op.team === 'axis') this._report('German infantry has formed up in a village for a counterattack', 'bad', true);
-          else this._report('Two Allied platoons have linked up and are moving to attack', 'good', true);
-        }
-        break;
-      }
-      case 'fo': // observers spot for their guns once in position
-        op.active = near(lead.pos, op.target) < 18;
-        break;
-      case 'sabotage': {
-        const a = op.target;
-        if (!a.alive) {
-          if (op.state === 'move') { op.state = 'act'; this._setRole(sq, 'route'); sq.route = [w.wpAllies[0].idx]; sq.once = true; sq.leg = 0; sq.speed = 3.4; }
-          else if (sq.leg >= sq.route.length) this._retireFar(sq);
-          break;
-        }
-        const at = alive.some((b) => near(b.pos, a) < a.r + 5);
-        const guards = this.bots.some((b) => b.alive && b.team === 'axis' && near(b.pos, a) < a.r + 14);
-        op.held = at && !guards ? op.held + dt : Math.max(0, op.held - dt * 0.5);
-        if (op.held > 12) {
-          a.hp = 0; this._destroyAsset(a, null);
-          if (op.obj) op.obj.done = true;
-          const T = ASSET_TYPES[a.type];
-          this._report(`Allied engineers have blown up a German ${(T ? T.label : 'position').toLowerCase()}`, 'good');
-        }
-        break;
-      }
-      default: { // route operations: recon, probe, patrol, supply
-        if (sq.leg >= sq.route.length) {
-          if (op.obj && !op.obj.done && alive.length >= 2) {
-            op.obj.done = true;
-            if (op.type === 'recon') this._report('An Allied patrol has come back with a picture of the German line', 'good');
-            if (op.type === 'probe') this._report('A German trench raid has hit the Allied side of the sector', 'bad');
-          }
-          this._retireFar(sq);
-        }
-      }
+    const t = op.target;
+    this._setRole(sq, 'assault', t.nav ? t.nav.idx : w.targets.indexOf(t));
+    op.state = 'act';
+    if (op.team === 'axis') this._report('German infantry has formed up in a village for a counterattack', 'bad', true);
+    else this._report('Two Allied platoons have linked up and are moving to attack', 'good', true);
+  }
+};
+// engineers creep up on an asset, set charges if nobody drives them off, then head home
+D._opSabotage = function (op, alive, dt) {
+  const w = this.world, sq = op.sq;
+  const a = op.target;
+  if (!a.alive) {
+    if (op.state === 'move') { op.state = 'act'; this._setRole(sq, 'route'); sq.route = [w.wpAllies[0].idx]; sq.once = true; sq.leg = 0; sq.speed = 3.4; }
+    else if (sq.leg >= sq.route.length) this._retireFar(sq);
+    return;
+  }
+  const at = alive.some((b) => near(b.pos, a) < a.r + 5);
+  const guards = this.bots.some((b) => b.alive && b.team === 'axis' && near(b.pos, a) < a.r + 14);
+  op.held = at && !guards ? op.held + dt : Math.max(0, op.held - dt * 0.5);
+  if (op.held > 12) {
+    a.hp = 0; this._destroyAsset(a, null);
+    if (op.obj) op.obj.done = true;
+    const T = ASSET_TYPES[a.type];
+    this._report(`Allied engineers have blown up a German ${(T ? T.label : 'position').toLowerCase()}`, 'good');
+  }
+};
+// recon, probe, patrol and supply squads: done at the end of their route
+D._opRoute = function (op, alive) {
+  const sq = op.sq;
+  if (sq.leg >= sq.route.length) {
+    if (op.obj && !op.obj.done && alive.length >= 2) {
+      op.obj.done = true;
+      if (op.type === 'recon') this._report('An Allied patrol has come back with a picture of the German line', 'good');
+      if (op.type === 'probe') this._report('A German trench raid has hit the Allied side of the sector', 'bad');
     }
-    if (op.type !== 'fo' && this.time - op.t0 > 600 && op.state === 'move' && sq.role === 'route') this._retireFar(sq); // stragglers
+    this._retireFar(sq);
   }
 };
 

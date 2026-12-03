@@ -7,7 +7,6 @@ import { photo } from './textures.js';
 import { clamp } from '../util.js';
 import { audio } from '../audio.js';
 
-const _d = new THREE.Vector3();
 
 // A simple sky-over-ground environment so the steel of the guns has something to reflect
 // (metal with nothing to reflect renders black).
@@ -74,8 +73,6 @@ export class Player {
   }
 
   get moving() { return Math.hypot(this.vel.x, this.vel.z) > 1; }
-  eyeY() { return this.pos.y + (this.crouchAmt ? 1.65 - this.crouchAmt * 0.6 : 1.65); }
-  headPos(out = _d) { return out.set(this.pos.x, this.pos.y + (this.crouch ? 1.15 : 1.62), this.pos.z); }
   rayHit(o, d) {
     const top = this.crouch ? 1.3 : 1.8;
     const t = rayAABB(o, d, { x: this.pos.x - 0.3, y: this.pos.y, z: this.pos.z - 0.3 }, { x: this.pos.x + 0.3, y: this.pos.y + top, z: this.pos.z + 0.3 });
@@ -95,7 +92,7 @@ export class Player {
     this.deadT = 0; this.onGround = true; this.semiReady = true; this.bob = 0;
     // face toward the enemy side
     const att = this.team === this.b.attTeam;
-    this.yaw = (att ? 0 : Math.PI) + (this.b.world.attSign < 0 ? Math.PI : 0);
+    this.yaw = att ? 0 : Math.PI;
     this.pitch = 0;
     this.vmRoot.clear();
     this.vm = buildViewModel(this.team, cls);
@@ -124,20 +121,35 @@ export class Player {
     this.light.intensity = 0;
   }
 
+  // One frame of the player: health, movement, the weapon, the camera and the gun in your hands.
   update(dt) {
-    const b = this.b, w = this.w, K = this.keys;
-    if (!this.alive) {
-      this.deadT += dt;
-      const y = this.pos.y + Math.max(0.3, 1.6 - this.deadT * 3);
-      this.cam.position.set(this.pos.x, y, this.pos.z);
-      this.cam.rotation.set(this.pitch, this.yaw, Math.min(0.9, this.deadT * 2), 'YXZ');
-      return;
-    }
+    if (!this.alive) { this._deadCam(dt); return; }
+    this._recover(dt);
+    const sprint = this._move(dt);
+    this._weapon(dt, sprint);
+    const sp = this._camera(dt);
+    this._viewModel(sprint, sp);
+  }
+
+  // dead: the camera sinks to the ground and tilts over
+  _deadCam(dt) {
+    this.deadT += dt;
+    const y = this.pos.y + Math.max(0.3, 1.6 - this.deadT * 3);
+    this.cam.position.set(this.pos.x, y, this.pos.z);
+    this.cam.rotation.set(this.pitch, this.yaw, Math.min(0.9, this.deadT * 2), 'YXZ');
+  }
+
+  // suppression wears off; health comes back after a while out of fire
+  _recover(dt) {
+    const b = this.b;
     this.suppress = Math.max(0, this.suppress - dt * 0.5);
     // regen
     if (b.time - this.lastHurt > 6 && this.health < 100) this.health = Math.min(100, this.health + dt * 8);
+  }
 
-    // ---- movement ----
+  // WASD, sprint, crouch and jump; collision and ground; riding a landing craft. Returns sprinting.
+  _move(dt) {
+    const b = this.b, K = this.keys;
     const fwd = (K.KeyW ? 1 : 0) - (K.KeyS ? 1 : 0);
     const str = (K.KeyD ? 1 : 0) - (K.KeyA ? 1 : 0);
     this.crouch = !!(K.KeyC || K.ControlLeft);
@@ -169,8 +181,12 @@ export class Player {
     } else if (this.pos.y > g + 0.05) this.onGround = this.pos.y - g < 0.06;
     if (this.onGround && this.pos.y > g && this.pos.y - g < 0.25 && this.vel.y <= 0) this.pos.y = g;
     if (this.carrier) { const c = this.carrier.seat(this); this.pos.set(c.x, c.y, c.z); this.vel.set(0, 0, 0); this.onGround = true; }
+    return sprint;
+  }
 
-    // ---- weapon ----
+  // fire, reload, recoil and spread recovery
+  _weapon(dt, sprint) {
+    const w = this.w, K = this.keys;
     this.fireCd -= dt;
     this.bloom = Math.max(0, this.bloom - dt * 2.5);
     this.recoil = Math.max(0, this.recoil - dt * 6);
@@ -185,8 +201,10 @@ export class Player {
       if (this.mag > 0) this.shoot();
       else { if (this.semiReady) audio.click(); this.semiReady = false; if (this.ammo > 0) this.startReload(); }
     }
+  }
 
-    // ---- camera ----
+  // eye height, head bob, shake under fire, aiming zoom. Returns the walking speed for the gun sway.
+  _camera(dt) {
     const sp = Math.hypot(this.vel.x, this.vel.z);
     if (this.onGround) this.bob += dt * sp * 1.9;
     const bobY = Math.sin(this.bob * 2) * 0.035 * Math.min(1, sp / 4) * (1 - this.ads * 0.8);
@@ -199,8 +217,12 @@ export class Player {
     this.scoped = !!this.w.scope && this.ads > 0.85;
     this.vmRoot.visible = !this.scoped && this.alive;
     if (Math.abs(this.cam.fov - fov) > 0.05) { this.cam.fov = fov; this.cam.updateProjectionMatrix(); }
+    return sp;
+  }
 
-    // ---- view model ----
+  // the gun in your hands: hip or aimed, sway, recoil, the reload dip, sprint pose, muzzle flash
+  _viewModel(sprint, sp) {
+    const b = this.b, w = this.w;
     const vm = this.vm;
     // aim: put the eye on the sight line, a realistic distance behind the rear sight
     const gun = vm.userData.gun;

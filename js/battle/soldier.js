@@ -1,6 +1,6 @@
 // Soldier models + bot AI.
 import * as THREE from 'three';
-import { WEAPONS, GRENADE } from './weapons.js';
+import { WEAPONS } from './weapons.js';
 import { clamp, angleDiff, pick } from '../util.js';
 import { soldierGeometry } from './models.js';
 import { photo } from './textures.js';
@@ -61,8 +61,6 @@ export function rayAABB(o, d, min, max) {
   return tmax < 0 ? -1 : Math.max(0, tmin);
 }
 
-const _v = new THREE.Vector3();
-
 // ---------- Bot ----------
 export class Bot {
   constructor(battle, team, cls) {
@@ -113,14 +111,11 @@ export class Bot {
     for (const k of ['upper', 'arms', 'legL', 'legR', 'shinL', 'shinR']) this.parts[k].rotation.set(0, 0, 0);
     this.recoil = 0; this.flinch = 0; this.throwT = 0; this.prone = false; this.bigHit = null; this._animYaw = undefined;
     this.yaw = this.team === this.b.attTeam ? Math.PI : 0;
-    if (this.b.world.attSign < 0) this.yaw += Math.PI;
     if (this.marker) this.marker.visible = true;
   }
 
   get moving() { return this.vel.lengthSq() > 0.5; }
   eyeY() { return this.pos.y + (this.prone ? 0.42 : this.crouch ? 1.15 : 1.62); }
-  headPos(out = _v) { return out.set(this.pos.x, this.pos.y + (this.prone ? 0.4 : this.crouch ? 1.2 : 1.66), this.pos.z); }
-  chestPos(out = _v) { return out.set(this.pos.x, this.pos.y + (this.prone ? 0.25 : this.crouch ? 0.95 : 1.3), this.pos.z); }
   // returns {t, head} or null
   rayHit(o, d) {
     const top = this.prone ? 0.5 : this.crouch ? 1.38 : 1.82;
@@ -186,36 +181,52 @@ export class Bot {
   }
 
   // --------- AI ---------
+  // One frame of a soldier: think now and then, pick where to go, move there, face and fight.
   update(dt) {
+    if (!this.alive) { this._updateDead(dt); return; }
+    if (this.carrier) { this._ride(dt); return; }
+    this._tick(dt);
+    const tgt = this.target && this.target.alive ? this.target : null;
+    const plan = this._moveGoal(dt, tgt);
+    const [mx, mz, speed] = this._steer(dt, plan.goal, plan.speed);
+    this._move(dt, plan.goal, speed, mx, mz);
+    const faceYaw = this._face(dt, tgt);
+    this._fight(dt, tgt, faceYaw);
+    this._animate(dt);
+  }
+
+  _updateDead(dt) {
+    this.deadT += dt;
+    if (this.deadT < 1.5) this._animateDeath();
+    if (this.deadT > 20) this.model.visible = false;
+  }
+
+  // riding a landing craft: crouched in place until the ramp drops
+  _ride(dt) {
+    const p = this.carrier.seat(this);
+    this.pos.set(p.x, p.y, p.z); this.vel.set(0, 0, 0);
+    this.crouch = this.carrier.duck; this.prone = false; this.state = 'idle';
+    this.yaw += angleDiff(this.yaw, this.carrier.yaw) * Math.min(1, dt * 4);
+    this._animate(dt);
+  }
+
+  // timers, and a few times a second: look around and decide what to do
+  _tick(dt) {
     const b = this.b;
-    if (!this.alive) {
-      this.deadT += dt;
-      if (this.deadT < 1.5) this._animateDeath();
-      if (this.deadT > 20) this.model.visible = false;
-      return;
-    }
-    if (this.carrier) {
-      // riding a landing craft: crouched in place until the ramp drops
-      const p = this.carrier.seat(this);
-      this.pos.set(p.x, p.y, p.z); this.vel.set(0, 0, 0);
-      this.crouch = this.carrier.duck; this.prone = false; this.state = 'idle';
-      this.yaw += angleDiff(this.yaw, this.carrier.yaw) * Math.min(1, dt * 4);
-      this._animate(dt);
-      return;
-    }
     this.suppress = Math.max(0, this.suppress - dt * 0.35);
     this.fireCd -= dt; this.grenadeCd -= dt;
     if (this.reloadT > 0) { this.reloadT -= dt; if (this.reloadT <= 0) this.mag = this._pendingMag || this.w.mag; }
-
     this.think -= dt;
     if (this.think <= 0) {
       this.think = 0.25 + Math.random() * 0.2; this._perceive(); this._decide();
       if (this.suppress > 0.85 && this.alert && Math.random() < 0.08 && b.chatter) b.chatter.say(this, 'pinned');
     }
+  }
 
-    // ---- movement goal ----
+  // Where to move this frame and how fast, from the current state (engage, retreat, search, hold,
+  // advance). goal is a point {x, z}, a nav target {flag: index}, or null to stay put.
+  _moveGoal(dt, tgt) {
     let goal = null; let speed = 3.7;
-    const tgt = this.target && this.target.alive ? this.target : null;
     if (this.state === 'engage' && tgt && this.garrison) {
       // holding a house: fight from the window
       if (!this.holdReached) { goal = this.holdPt; speed = 3.0; }
@@ -249,8 +260,15 @@ export class Bot {
       speed = this.navSpeed || 4.2;
     }
 
+    return { goal, speed };
+  }
+
+  // A unit direction toward the goal: into and out of buildings, along flow fields or planned paths,
+  // sidestepping when stuck, and keeping a little space from everyone nearby. Returns [mx, mz, speed]
+  // (doors and stairs are taken more slowly).
+  _steer(dt, goal, speed) {
+    const b = this.b, W = b.world;
     let mx = 0, mz = 0;
-    const W = b.world;
     if (goal) {
       let tx = null, tz = null;
       const hg = W.buildings.length ? this._houseStep(goal) : goal;
@@ -314,6 +332,12 @@ export class Bot {
     }
     if (mx || mz) { mx += sx * 0.35; mz += sz * 0.35; const L = Math.hypot(mx, mz) || 1; mx /= L; mz /= L; }
 
+    return [mx, mz, speed];
+  }
+
+  // Posture (crouch, prone under shellfire), speed, the actual movement, and stuck detection.
+  _move(dt, goal, speed, mx, mz) {
+    const b = this.b;
     const wantCrouch = (this.role === 'follow' && this.state !== 'engage' && this.b.player.crouch) || (this.state === 'engage' && (this.coverReached ? (this.cover && this.cover.low) : !goal) && this.suppress > 0.2) || (this.state === 'hold' && this.holdReached) || (this.state === 'engage' && !goal && this.cls === 'support');
     this.crouch = wantCrouch && !(this.holdPt && this.holdPt.stand && this.holdReached && this.garrison);
     // under shellfire: hit the dirt for a few seconds, then move on crouched
@@ -345,7 +369,11 @@ export class Bot {
       this.stuckT = 0; this.lastPos.copy(this.pos);
     }
 
-    // ---- facing / aiming ----
+  }
+
+  // Turn toward the target, the way we're walking, the last sighting or the hold direction.
+  _face(dt, tgt) {
+    const b = this.b;
     let faceYaw = this.yaw;
     if (tgt && this.state === 'engage') {
       faceYaw = Math.atan2(tgt.pos.x - this.pos.x, tgt.pos.z - this.pos.z);
@@ -356,7 +384,11 @@ export class Bot {
     else if (this.state === 'hold') faceYaw = this.holdYaw ?? faceYaw;
     this.yaw += angleDiff(this.yaw, faceYaw) * Math.min(1, dt * 7);
 
-    // ---- combat ----
+    return faceYaw;
+  }
+
+  // aim, fire and reload
+  _fight(dt, tgt, faceYaw) {
     if (this.state === 'engage' && tgt && this.visible && !this.unarmed) {
       this.aimT += dt;
       if (this.reloadT <= 0 && this.mag <= 0) this._reload();
@@ -364,7 +396,6 @@ export class Bot {
     } else this.aimT = Math.max(0, this.aimT - dt);
     if (this.reloadT <= 0 && this.mag < this.w.mag * 0.3 && (!tgt || !this.visible) && this.ammo > 0) this._reload();
 
-    this._animate(dt);
   }
 
   // Moving through buildings: out through a door, in through a door, up or down the stairs.
@@ -513,74 +544,15 @@ export class Bot {
     } else this.suspicion = Math.max(0, this.suspicion - 0.08);
   }
 
-  // Non-combat movement for mission roles. Sets this.navGoal / navSpeed and returns the state.
+  // What the soldier's role (follow the player, patrol, hold a house, assault, guard...) wants
+  // when there's no fight: sets navGoal / navSpeed and returns the state to be in.
   _roleMove() {
-    const b = this.b, role = this.role, sq = this.squad;
+    const role = this.role;
     this.navGoal = null; this.navSpeed = 4.2;
-    if (role === 'follow') {
-      const p = b.player;
-      const W = b.world;
-      if (b.squadHold && b.squadHoldPos) {
-        // ordered to hold inside a building: man its windows
-        const hb = W.bldAt(b.squadHoldPos.x, b.squadHoldPos.z);
-        if (hb >= 0 && W.buildings[hb].ok) {
-          if (!this.holdPt || this.holdPt.bld !== hb) { const post = W.freePost(b.squadHoldPos.x, b.squadHoldPos.z, 30, undefined, undefined, this, hb); if (post) this._takePost(post); }
-          if (this.holdPt && this.holdPt.bld === hb) return 'hold';
-        }
-        this.navGoal = { x: b.squadHoldPos.x + this.slot[0], z: b.squadHoldPos.z + this.slot[1], direct: false }; this.navSpeed = 3.6;
-        return 'advance';
-      }
-      if (this.holdPt && this.holdPt.occ === this) this.holdPt.occ = null;
-      this.holdPt = null;
-      const pb = p.alive ? W.bldAt(p.pos.x, p.pos.z) : -1;
-      if (pb >= 0) {
-        // the leader went into a building: follow him in, onto the same floor
-        const B = W.buildings[pb];
-        const gx = clamp(p.pos.x - Math.sin(p.yaw) * 1.4 + this.slot[0] * 0.3, B.ix0 + 0.5, B.ix1 - 0.5), gz = clamp(p.pos.z - Math.cos(p.yaw) * 1.4 + this.slot[1] * 0.3, B.iz0 + 0.5, B.iz1 - 0.5);
-        const lvl = W.bldLevel(B, p.pos.y);
-        const d = Math.hypot(gx - this.pos.x, gz - this.pos.z);
-        if (d < 1.6 && W.bldAt(this.pos.x, this.pos.z) === pb && W.bldLevel(B, this.pos.y) === lvl) return 'idle';
-        this.navGoal = Math.hypot(p.pos.x - this.pos.x, p.pos.z - this.pos.z) > 30 ? { flag: b.followIdx } : { x: gx, z: gz, bld: pb, lvl };
-        this.navSpeed = 3.4;
-        return 'advance';
-      }
-      if (p.alive) {
-        const c = Math.cos(p.yaw), sn = Math.sin(p.yaw);
-        // slot offsets are relative to the leader's facing (behind and to the sides)
-        const ox = this.slot[0] * c + this.slot[1] * sn, oz = -this.slot[0] * sn + this.slot[1] * c;
-        const gx = p.pos.x + ox, gz = p.pos.z + oz;
-        const d = Math.hypot(gx - this.pos.x, gz - this.pos.z);
-        if (d < 1.8) return 'idle';
-        this.navGoal = d > 14 ? { flag: b.followIdx } : { x: gx, z: gz, direct: true };
-        this.navSpeed = d > 10 ? 5.2 : p.moving ? Math.max(2.2, Math.hypot(p.vel.x, p.vel.z) * 1.05) : 2.6;
-      }
-      return 'advance';
-    }
-    if (role === 'patrol' || role === 'fpatrol' || role === 'route') {
-      // an alerted patrol goes after the squad, but only if the contact was nearby
-      if (role === 'patrol' && this.alert && b.huntIdx !== undefined) { const h = b.world.targets[b.huntIdx]; if (Math.hypot(h.x - this.pos.x, h.z - this.pos.z) < 220 && b.time - (b.alarmPosT || -99) < 60) { this.navGoal = { flag: b.huntIdx }; this.navSpeed = 4.0; return 'advance'; } }
-      const li = sq.once ? Math.min(sq.leg, sq.route.length - 1) : sq.leg % sq.route.length;
-      const t = b.world.targets[sq.route[li]];
-      const lead = sq.members.find((m) => m.alive);
-      if (sq.legT === undefined) sq.legT = b.time;
-      // next leg when the leader arrives, or give up on a waypoint that is taking far too long
-      if (lead === this && (Math.hypot(t.x - this.pos.x, t.z - this.pos.z) < t.radius || b.time - sq.legT > 150)) { sq.leg++; sq.legT = b.time; }
-      if (sq.once && sq.leg >= sq.route.length) { const tt = b.world.targets[sq.route[sq.route.length - 1]]; if (Math.hypot(tt.x - this.pos.x, tt.z - this.pos.z) < tt.radius) return 'idle'; }
-      this.navGoal = { flag: sq.route[sq.once ? Math.min(sq.leg, sq.route.length - 1) : sq.leg % sq.route.length] };
-      this.navSpeed = role === 'route' ? (sq.speed || 2.6) : this.alert && role === 'patrol' ? 3.8 : 2.0;
-      if (lead && lead !== this && Math.hypot(lead.pos.x - this.pos.x, lead.pos.z - this.pos.z) > 7) this.navSpeed = 3.2;
-      return 'advance';
-    }
-    if (role === 'garrison') {
-      // squad sent to hold a building: each man takes a window
-      const W = b.world, B = W.buildings[sq.bld];
-      const taken = this.holdPt && this.holdPt.occ && this.holdPt.occ !== this && this.holdPt.occ.alive;
-      if (!this.holdPt || taken) {
-        const post = W.freePost(B.cx, B.cz, 5, sq.face ? sq.face.x : undefined, sq.face ? sq.face.z : undefined, this, sq.bld);
-        if (post) this._takePost(post); else this._pickHold({ x: B.cx, z: B.cz, radius: 12 });
-      }
-      return 'hold';
-    }
+    if (role === 'follow') return this._followLeader();
+    if (role === 'patrol' || role === 'fpatrol' || role === 'route') return this._walkRoute();
+    if (role === 'garrison') return this._manWindows();
+    const b = this.b, sq = this.squad;
     if (role === 'qrf') { this.navGoal = { flag: b.huntIdx }; this.navSpeed = 4.4; const t = b.world.targets[b.huntIdx]; if (Math.hypot(t.x - this.pos.x, t.z - this.pos.z) > 10) return 'advance'; }
     if (role === 'captive') return 'idle';
     if (role === 'assault') {
@@ -596,6 +568,81 @@ export class Bot {
     if (this.holdT <= 0) this._pickHold(tgt);
     return 'hold';
   }
+
+  // Rangers (and freed prisoners): hold where ordered (manning the windows if it's a building),
+  // follow the leader into buildings, or keep their slot behind him
+  _followLeader() {
+    const b = this.b;
+    const p = b.player;
+    const W = b.world;
+    if (b.squadHold && b.squadHoldPos) {
+      // ordered to hold inside a building: man its windows
+      const hb = W.bldAt(b.squadHoldPos.x, b.squadHoldPos.z);
+      if (hb >= 0 && W.buildings[hb].ok) {
+        if (!this.holdPt || this.holdPt.bld !== hb) { const post = W.freePost(b.squadHoldPos.x, b.squadHoldPos.z, 30, undefined, undefined, this, hb); if (post) this._takePost(post); }
+        if (this.holdPt && this.holdPt.bld === hb) return 'hold';
+      }
+      this.navGoal = { x: b.squadHoldPos.x + this.slot[0], z: b.squadHoldPos.z + this.slot[1], direct: false }; this.navSpeed = 3.6;
+      return 'advance';
+    }
+    if (this.holdPt && this.holdPt.occ === this) this.holdPt.occ = null;
+    this.holdPt = null;
+    const pb = p.alive ? W.bldAt(p.pos.x, p.pos.z) : -1;
+    if (pb >= 0) {
+      // the leader went into a building: follow him in, onto the same floor
+      const B = W.buildings[pb];
+      const gx = clamp(p.pos.x - Math.sin(p.yaw) * 1.4 + this.slot[0] * 0.3, B.ix0 + 0.5, B.ix1 - 0.5), gz = clamp(p.pos.z - Math.cos(p.yaw) * 1.4 + this.slot[1] * 0.3, B.iz0 + 0.5, B.iz1 - 0.5);
+      const lvl = W.bldLevel(B, p.pos.y);
+      const d = Math.hypot(gx - this.pos.x, gz - this.pos.z);
+      if (d < 1.6 && W.bldAt(this.pos.x, this.pos.z) === pb && W.bldLevel(B, this.pos.y) === lvl) return 'idle';
+      this.navGoal = Math.hypot(p.pos.x - this.pos.x, p.pos.z - this.pos.z) > 30 ? { flag: b.followIdx } : { x: gx, z: gz, bld: pb, lvl };
+      this.navSpeed = 3.4;
+      return 'advance';
+    }
+    if (p.alive) {
+      const c = Math.cos(p.yaw), sn = Math.sin(p.yaw);
+      // slot offsets are relative to the leader's facing (behind and to the sides)
+      const ox = this.slot[0] * c + this.slot[1] * sn, oz = -this.slot[0] * sn + this.slot[1] * c;
+      const gx = p.pos.x + ox, gz = p.pos.z + oz;
+      const d = Math.hypot(gx - this.pos.x, gz - this.pos.z);
+      if (d < 1.8) return 'idle';
+      this.navGoal = d > 14 ? { flag: b.followIdx } : { x: gx, z: gz, direct: true };
+      this.navSpeed = d > 10 ? 5.2 : p.moving ? Math.max(2.2, Math.hypot(p.vel.x, p.vel.z) * 1.05) : 2.6;
+    }
+    return 'advance';
+  }
+
+  // patrols and route squads walk their waypoints; an alerted patrol goes after nearby contact
+  _walkRoute() {
+    const b = this.b, role = this.role, sq = this.squad;
+    // an alerted patrol goes after the squad, but only if the contact was nearby
+    if (role === 'patrol' && this.alert && b.huntIdx !== undefined) { const h = b.world.targets[b.huntIdx]; if (Math.hypot(h.x - this.pos.x, h.z - this.pos.z) < 220 && b.time - (b.alarmPosT || -99) < 60) { this.navGoal = { flag: b.huntIdx }; this.navSpeed = 4.0; return 'advance'; } }
+    const li = sq.once ? Math.min(sq.leg, sq.route.length - 1) : sq.leg % sq.route.length;
+    const t = b.world.targets[sq.route[li]];
+    const lead = sq.members.find((m) => m.alive);
+    if (sq.legT === undefined) sq.legT = b.time;
+    // next leg when the leader arrives, or give up on a waypoint that is taking far too long
+    if (lead === this && (Math.hypot(t.x - this.pos.x, t.z - this.pos.z) < t.radius || b.time - sq.legT > 150)) { sq.leg++; sq.legT = b.time; }
+    if (sq.once && sq.leg >= sq.route.length) { const tt = b.world.targets[sq.route[sq.route.length - 1]]; if (Math.hypot(tt.x - this.pos.x, tt.z - this.pos.z) < tt.radius) return 'idle'; }
+    this.navGoal = { flag: sq.route[sq.once ? Math.min(sq.leg, sq.route.length - 1) : sq.leg % sq.route.length] };
+    this.navSpeed = role === 'route' ? (sq.speed || 2.6) : this.alert && role === 'patrol' ? 3.8 : 2.0;
+    if (lead && lead !== this && Math.hypot(lead.pos.x - this.pos.x, lead.pos.z - this.pos.z) > 7) this.navSpeed = 3.2;
+    return 'advance';
+  }
+
+  // a squad sent to hold a building: each man takes a window
+  _manWindows() {
+    const b = this.b, sq = this.squad;
+    const W = b.world, B = W.buildings[sq.bld];
+    const taken = this.holdPt && this.holdPt.occ && this.holdPt.occ !== this && this.holdPt.occ.alive;
+    if (!this.holdPt || taken) {
+      const post = W.freePost(B.cx, B.cz, 5, sq.face ? sq.face.x : undefined, sq.face ? sq.face.z : undefined, this, sq.bld);
+      if (post) this._takePost(post); else this._pickHold({ x: B.cx, z: B.cz, radius: 12 });
+    }
+    return 'hold';
+  }
+
+
 
   _decide() {
     const b = this.b;
