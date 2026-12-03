@@ -154,6 +154,9 @@ select { background: #2c2920; color: var(--paper); border: 1px solid var(--line)
 #status .bar i { display: block; height: 100%; background: #d8d0b0; }
 #status .st .bar { height: 4px; margin-top: 4px; }
 #status .st .bar i { background: #8fb47a; }
+#status .vis { margin-top: 5px; }
+#status .vis span { font-size: 10px; letter-spacing: 0.15em; opacity: 0.85; }
+#status .vis .bar { height: 4px; margin-top: 2px; }
 #weapon { position: absolute; right: 18px; bottom: 16px; text-align: right; }
 #weapon .wn { font-size: 13px; letter-spacing: 0.15em; text-transform: uppercase; opacity: 0.85; }
 #weapon .am { font-size: 20px; } #weapon .am b { font-size: 38px; }
@@ -184,7 +187,7 @@ select { background: #2c2920; color: var(--paper); border: 1px solid var(--line)
 #objectives .stealth { color: #7dff8a; } #objectives .alarm { color: #ff5544; animation: blink 0.5s infinite alternate; }
 #objectives .front { color: #b8ab8c; letter-spacing: 0.05em; }
 #prompt { position: absolute; left: 50%; top: 68%; transform: translateX(-50%); background: rgba(0,0,0,0.55); padding: 6px 14px; font-size: 15px; display: none; border: 1px solid rgba(255,255,255,0.25); }
-#squadHud { position: absolute; left: 14px; bottom: 64px; font-size: 12px; }
+#squadHud { position: absolute; left: 14px; bottom: 90px; font-size: 12px; }
 #squadHud div { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
 #squadHud span { width: 130px; }
 #squadHud i { display: block; height: 5px; background: #7dff8a; }

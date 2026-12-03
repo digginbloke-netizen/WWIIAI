@@ -67,14 +67,14 @@ export class Player {
     this.light = new THREE.PointLight(0xffbb66, 0, 12, 2);
     camera.add(this.light);
     this.vmRoot = new THREE.Group(); camera.add(this.vmRoot);
-    this.crouch = false;
+    this.crouch = false; this.prone = false;
     this.suppress = 0;
     this.firedT = -9;
   }
 
   get moving() { return Math.hypot(this.vel.x, this.vel.z) > 1; }
   rayHit(o, d) {
-    const top = this.crouch ? 1.3 : 1.8;
+    const top = this.prone ? 0.5 : this.crouch ? 1.3 : 1.8;
     const t = rayAABB(o, d, { x: this.pos.x - 0.3, y: this.pos.y, z: this.pos.z - 0.3 }, { x: this.pos.x + 0.3, y: this.pos.y + top, z: this.pos.z + 0.3 });
     return t < 0 ? null : { t, head: o.y + d.y * t > this.pos.y + top - 0.3 };
   }
@@ -88,7 +88,7 @@ export class Player {
     this.mag = this.w.mag; this.ammo = this.w.reserve;
     this.grenades = CLASSES[cls].grenades;
     this.reloadT = 0; this.fireCd = 0; this.bloom = 0; this.recoil = 0; this.kick = 0;
-    this.crouch = false; this.crouchAmt = 0; this.ads = 0; this.stamina = 1; this.lastHurt = -99;
+    this.crouch = false; this.prone = false; this.crouchAmt = 0; this.ads = 0; this.stamina = 1; this.lastHurt = -99;
     this.deadT = 0; this.onGround = true; this.semiReady = true; this.bob = 0;
     // face toward the enemy side
     const att = this.team === this.b.attTeam;
@@ -147,17 +147,20 @@ export class Player {
     if (b.time - this.lastHurt > 6 && this.health < 100) this.health = Math.min(100, this.health + dt * 8);
   }
 
-  // WASD, sprint, crouch and jump; collision and ground; riding a landing craft. Returns sprinting.
+  // WASD, sprint, crouch, lie down and jump; collision and ground; riding a landing craft.
+  // Returns sprinting.
   _move(dt) {
     const b = this.b, K = this.keys;
     const fwd = (K.KeyW ? 1 : 0) - (K.KeyS ? 1 : 0);
     const str = (K.KeyD ? 1 : 0) - (K.KeyA ? 1 : 0);
-    this.crouch = !!(K.KeyC || K.ControlLeft);
-    this.crouchAmt += ((this.crouch ? 1 : 0) - this.crouchAmt) * Math.min(1, dt * 10);
+    this._stance(K, fwd);
+    // eye height: standing 1.65 m, crouched 1.05 m, lying down 0.45 m (getting down takes a moment)
+    const low = this.prone ? 2 : this.crouch ? 1 : 0;
+    this.crouchAmt += (low - this.crouchAmt) * Math.min(1, dt * (this.prone || this.crouchAmt > 1.05 ? 5 : 10));
     this.ads += ((this.mouse.right && this.reloadT <= 0 ? 1 : 0) - this.ads) * Math.min(1, dt * 12);
-    const sprint = K.ShiftLeft && fwd > 0 && !this.crouch && this.ads < 0.3 && this.stamina > 0.05;
-    let speed = this.crouch ? 2.1 : sprint ? 6.6 : 4.3;
-    if (this.ads > 0.5) speed = Math.min(speed, 2.6);
+    const sprint = K.ShiftLeft && fwd > 0 && !this.crouch && !this.prone && this.ads < 0.3 && this.stamina > 0.05;
+    let speed = this.prone ? 1.1 : this.crouch ? 2.1 : sprint ? 6.6 : 4.3;
+    if (this.ads > 0.5) speed = Math.min(speed, this.prone ? 0.6 : 2.6);
     if (b.world.water && b.world.H(this.pos.x, this.pos.z) < -0.3) speed *= 0.6;
     this.stamina = clamp(this.stamina + (sprint && (fwd || str) ? -dt * 0.18 : dt * 0.25), 0, 1);
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
@@ -167,10 +170,11 @@ export class Player {
     const acc = this.onGround ? 12 : 2;
     this.vel.x += (mx * speed - this.vel.x) * Math.min(1, dt * acc);
     this.vel.z += (mz * speed - this.vel.z) * Math.min(1, dt * acc);
-    if (K.Space && this.onGround && !this.crouch) { this.vel.y = 6.0; this.onGround = false; }
+    if (K.Space && this.onGround && !this.crouch && !this.prone && !this._spaceLatch) { this.vel.y = 6.0; this.onGround = false; }
+    if (!K.Space) this._spaceLatch = false;
     this.vel.y -= 20 * dt;
     this.pos.x += this.vel.x * dt; this.pos.z += this.vel.z * dt; this.pos.y += this.vel.y * dt;
-    b.world.collide(this.pos, 0.35, this.crouch ? 1.2 : 1.8);
+    b.world.collide(this.pos, 0.35, this.prone ? 0.6 : this.crouch ? 1.2 : 1.8);
     const g = b.world.groundAt(this.pos.x, this.pos.z, this.pos.y);
     if (this.pos.y <= g) {
       if (this.pos.y < g - 0.01 && g - this.pos.y < 0.7) this.pos.y += (g - this.pos.y) * Math.min(1, dt * 18); // step smoothing
@@ -182,6 +186,18 @@ export class Player {
     if (this.onGround && this.pos.y > g && this.pos.y - g < 0.25 && this.vel.y <= 0) this.pos.y = g;
     if (this.carrier) { const c = this.carrier.seat(this); this.pos.set(c.x, c.y, c.z); this.vel.set(0, 0, 0); this.onGround = true; }
     return sprint;
+  }
+
+  // Z lies down (and Z again gets up); Space or sprinting gets up, C comes up to a crouch. You can't
+  // lie down in deep water or aboard the landing craft.
+  _stance(K, fwd) {
+    const z = !!K.KeyZ;
+    if (z && !this._zWas && this.onGround) this.prone = !this.prone;
+    this._zWas = z;
+    if (this.prone && K.Space) { this.prone = false; this._spaceLatch = true; }
+    if (this.prone && (K.KeyC || K.ControlLeft || (K.ShiftLeft && fwd > 0))) this.prone = false;
+    if (this.carrier || (this.b.world.water && this.b.world.H(this.pos.x, this.pos.z) < -0.3)) this.prone = false;
+    this.crouch = !this.prone && !!(K.KeyC || K.ControlLeft);
   }
 
   // fire, reload, recoil and spread recovery
@@ -235,6 +251,7 @@ export class Player {
     let rx = this.recoil * 0.12, ry = 0, rz = 0;
     if (this.reloadT > 0) { const t = 1 - this.reloadT / w.reload; const k = Math.sin(Math.min(1, t) * Math.PI); rx -= k * 0.7; rz += k * 0.4; vm.position.y -= k * 0.05; }
     if (sprint) { ry = 0.5; rx -= 0.2; }
+    if (this.prone && sp > 0.4 && a < 0.5) { const c = Math.min(1, sp / 1.1); ry += 0.35 * c; rx -= 0.25 * c; vm.position.y -= 0.06 * c; vm.position.x += Math.sin(this.bob * 1.5) * 0.015 * c; }
     vm.rotation.set(rx, ry + 0.07 * (1 - a), rz + 0.04 * (1 - a));
     const fl = vm.userData.flash;
     if (fl.visible && b.time - this.firedT > 0.04) { fl.visible = false; this.light.intensity = 0; }
@@ -253,7 +270,7 @@ export class Player {
     this.firedT = b.time;
     const moving = Math.hypot(this.vel.x, this.vel.z) / 4.3;
     let spread = w.spread + w.moveSpread * Math.min(1, moving) + this.bloom * 0.02 + (this.onGround ? 0 : 0.06);
-    spread *= (1 - this.ads * 0.65) * (this.crouch ? 0.75 : 1);
+    spread *= (1 - this.ads * 0.65) * (this.prone ? 0.5 : this.crouch ? 0.75 : 1);
     if (this.ads < 0.5) spread += 0.008;
     const dir = new THREE.Vector3();
     this.cam.getWorldDirection(dir);
@@ -265,7 +282,7 @@ export class Player {
     if (w.rocket) b.fireRocket(origin, dir, this); else b.playerShot(origin, dir, this);
     this.bloom = Math.min(1.5, this.bloom + (w.auto ? 0.25 : 0.6));
     this.recoil = 1;
-    const kickAmt = w.recoil * (this.crouch ? 0.7 : 1) * (1 - this.ads * 0.3);
+    const kickAmt = w.recoil * (this.prone ? 0.5 : this.crouch ? 0.7 : 1) * (1 - this.ads * 0.3);
     this.pitch = Math.min(1.5, this.pitch + kickAmt * (0.6 + Math.random() * 0.4));
     this.yaw += (Math.random() - 0.5) * kickAmt * 0.5;
     this.kick += kickAmt * 0.3;

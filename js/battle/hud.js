@@ -22,9 +22,9 @@ export class HUD {
       <div id="frontclock"></div>
       <div id="prompt"></div>
       <div id="squadHud"></div>
-      <div id="status"><div class="hp"><span>HEALTH</span><div class="bar"><i></i></div></div><div class="st"><div class="bar"><i></i></div></div></div>
+      <div id="status"><div class="hp"><span>HEALTH</span><div class="bar"><i></i></div></div><div class="st"><div class="bar"><i></i></div></div><div class="vis"><span></span><div class="bar"><i></i></div></div></div>
       <div id="weapon"><div class="wn"></div><div class="am"><b></b> / <span></span></div><div class="gr"></div><div class="sp"></div></div>
-      <div id="help">WASD move · Shift sprint · C crouch · RMB aim · R reload · G grenade · F demo charge · E interact/extract · Q squad hold/follow · H medkit · B radio · M sector map · Tab score · Esc menu</div>
+      <div id="help">WASD move · Shift sprint · C crouch · Z lie down / crawl · RMB aim · R reload · G grenade · F demo charge · E interact/extract · Q squad hold/follow · H medkit · B radio · M sector map · Tab score · Esc menu</div>
       <div id="scoreboard"></div>`;
     this.$ = (s) => root.querySelector(s);
     this.feed = [];
@@ -89,6 +89,10 @@ export class HUD {
       this.$('#status .hp i').style.width = Math.max(0, p.health) + '%';
       this.$('#status .hp i').style.background = p.health < 35 ? '#c33' : '#d8d0b0';
       this.$('#status .st i').style.width = (p.stamina * 100) + '%';
+      // stance and how visible you are to the enemy right now
+      const vis = b.visibility(p);
+      this.$('#status .vis span').textContent = `${p.prone ? 'PRONE' : p.crouch ? 'CROUCHED' : 'STANDING'} · ${vis < 0.3 ? 'HIDDEN' : vis < 0.6 ? 'HARD TO SEE' : vis <= 1 ? 'VISIBLE' : 'CONSPICUOUS'}`;
+      const vi = this.$('#status .vis i'); vi.style.width = Math.min(100, vis / 1.3 * 100) + '%'; vi.style.background = vis < 0.3 ? '#7dff8a' : vis < 0.6 ? '#d8d0b0' : '#e0904a';
       this.$('#weapon .wn').textContent = p.w.name;
       this.$('#weapon .am b').textContent = p.reloadT > 0 ? '--' : p.mag;
       this.$('#weapon .am span').textContent = p.ammo;

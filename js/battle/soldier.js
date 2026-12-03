@@ -341,8 +341,12 @@ export class Bot {
     const wantCrouch = (this.role === 'follow' && this.state !== 'engage' && this.b.player.crouch) || (this.state === 'engage' && (this.coverReached ? (this.cover && this.cover.low) : !goal) && this.suppress > 0.2) || (this.state === 'hold' && this.holdReached) || (this.state === 'engage' && !goal && this.cls === 'support');
     this.crouch = wantCrouch && !(this.holdPt && this.holdPt.stand && this.holdReached && this.garrison);
     // under shellfire: hit the dirt for a few seconds, then move on crouched
-    this.prone = this.duckUntil - b.time > 2.5 && this.state !== 'engage';
-    if (this.prone) speed = 0;
+    const ducking = this.duckUntil - b.time > 2.5 && this.state !== 'engage';
+    // the Rangers get down and crawl when their leader does, so they don't give the squad away
+    const crawl = this.role === 'follow' && this.state !== 'engage' && b.player.alive && b.player.prone;
+    this.prone = ducking || crawl;
+    if (ducking) speed = 0;
+    else if (crawl) { this.crouch = false; speed = Math.min(speed, 1.25); }
     else if (this.duckUntil > b.time && this.state !== 'engage') { this.crouch = true; speed *= 0.6; }
     if (this.crouch) speed *= 0.55;
     if (this.suppress > 0.6) speed *= 0.8;
@@ -484,12 +488,14 @@ export class Bot {
       const d = Math.sqrt(d2);
       const alert = this.suppress > 0.1 || b.time - this.lastHurt < 3 || d < 12 || (o.firedT !== undefined && b.time - o.firedT < 0.6 && d < range * 0.8);
       if (!alert && (dx * fwdX + dz * fwdZ) / (d || 1) < -0.2) continue; // behind us
+      const tracking = o === this.target && b.time - this.lastSeenT < 3;
+      if (!alert && !tracking && d > range * clamp(b.visibility(o) * 1.6, 0.3, 1)) continue; // hidden
       let score = d;
       if (o === this.threat) score *= 0.5;
       if (o === this.target) score *= 0.7;
       if (o.isPlayer) score *= 0.9;
-      // crouched/prone in cover is harder to spot at range
-      if (o.crouch && d > 50) score *= 1.4;
+      // crouched/prone in cover is harder to pick out at range
+      if ((o.crouch || o.prone) && d > 50) score *= 1.4;
       cands.push([score, o]);
     }
     cands.sort((a, c) => a[0] - c[0]);
@@ -523,7 +529,7 @@ export class Bot {
     for (const o of b.combatants) {
       if (!o.alive || o.team === this.team || o.role === 'captive' || o.hidden || o.carrier) continue;
       const dx = o.pos.x - ex, dz = o.pos.z - ez, d = Math.hypot(dx, dz);
-      let rr = range * (o.crouch ? 0.55 : 1) * (o.moving ? 1 : 0.75);
+      const rr = range * b.visibility(o);
       if (d > rr || d >= sd) continue;
       if (d > 5 && (dx * fx + dz * fz) / d < 0.35) continue;
       if (!b.world.los(ex, eyeY, ez, o.pos.x, o.pos.y + (o.prone ? 0.35 : o.crouch ? 1.0 : 1.45), o.pos.z)) continue;
@@ -531,7 +537,7 @@ export class Bot {
     }
     this.visible = false;
     if (seen) {
-      const rr = range * (seen.crouch ? 0.55 : 1);
+      const rr = range * b.visibility(seen);
       const was = this.suspicion;
       this.suspicion += (1.25 - sd / rr) * 0.45;
       if (was < 0.3 && this.suspicion >= 0.3 && this.suspicion < 1 && b.chatter) b.chatter.say(this, 'suspicious');
@@ -673,7 +679,7 @@ export class Bot {
       // grenade at clustered / dug-in enemies
       if (this.grenades > 0 && this.grenadeCd <= 0) {
         const d = this.pos.distanceTo(tgt.pos);
-        if (d > 10 && d < 26 && tgt.crouch && Math.random() < 0.35) { this._throwGrenade(tgt.pos); }
+        if (d > 10 && d < 26 && (tgt.crouch || tgt.prone) && Math.random() < 0.35) { this._throwGrenade(tgt.pos); }
       }
     } else if (hurt && this.threat && this.threat.alive && !this.garrison) {
       this.state = 'retreat';
@@ -735,7 +741,7 @@ export class Bot {
       }
       if (this.grenades > 0 && this.grenadeCd <= 0) {
         const d = this.pos.distanceTo(tgt.pos);
-        if (d > 10 && d < 26 && tgt.crouch && Math.random() < 0.35) this._throwGrenade(tgt.pos);
+        if (d > 10 && d < 26 && (tgt.crouch || tgt.prone) && Math.random() < 0.35) this._throwGrenade(tgt.pos);
       }
     } else if (hurt && this.threat && this.threat.alive && !leashed && !this.garrison) {
       this.state = 'retreat';
@@ -833,7 +839,7 @@ export class Bot {
     const dc = d / (w.auto ? (this.cls === 'support' ? 70 : 40) : 85);
     p /= 1 + dc * dc;
     if (w.auto) p *= 0.55;
-    if (tgt.crouch) p *= 0.6;
+    if (tgt.prone) p *= 0.45; else if (tgt.crouch) p *= 0.6;
     if (tgt.moving) p *= 0.8;
     if (this.moving) p *= 0.5;
     p *= 1 - this.suppress * 0.6;
@@ -841,7 +847,7 @@ export class Bot {
     if (tgt.isPlayer) p *= b.diff.dmgToPlayer; else p *= 0.32; // bot-vs-bot fights are slower, keeping the battle alive
     const hit = Math.random() < p;
     const head = hit && Math.random() < 0.12;
-    const ty = tgt.pos.y + (head ? (tgt.crouch ? 1.2 : 1.65) : (tgt.crouch ? 0.8 : 1.15));
+    const ty = tgt.pos.y + (tgt.prone ? (head ? 0.45 : 0.25) : head ? (tgt.crouch ? 1.2 : 1.65) : (tgt.crouch ? 0.8 : 1.15));
     let tx = tgt.pos.x, tz = tgt.pos.z, aimY = ty;
     if (!hit) {
       const m = 0.6 + Math.random() * 1.8;
@@ -893,8 +899,10 @@ export class Bot {
     const sprint = sp > 3.8, calm = !this.alert, engaged = this.state === 'engage' && this.target && this.visible;
     let hip, tL, tR, kL, kR, lean, pitch = 0, bodyY = 0;
     if (this.prone) {
-      // flat on the ground, legs a little apart, chest raised on the elbows
-      hip = 0.92; tL = 0.06; tR = -0.04; kL = 0.12; kR = 0.05; lean = -0.18; pitch = 1.42; bodyY = 0.06;
+      // flat on the ground, legs a little apart, chest raised on the elbows; crawling: the legs work
+      const cr = Math.min(1, sp / 1.2) * 0.35;
+      hip = 0.92; tL = 0.06 - Math.max(0, Math.sin(ph)) * cr; tR = -0.04 - Math.max(0, -Math.sin(ph)) * cr;
+      kL = 0.12 + Math.max(0, Math.sin(ph)) * cr * 2.2; kR = 0.05 + Math.max(0, -Math.sin(ph)) * cr * 2.2; lean = -0.18; pitch = 1.42; bodyY = 0.06;
     } else if (this.crouch && sp > 0.6) {
       // crouched run: bent knees, hunched forward
       const amp = 0.45 * sw + 0.05;

@@ -56,7 +56,7 @@ The war fights itself. Allied and German commanders move armies, reinforce, fort
 - **Your Rangers** gain experience, earn medals, get promoted, and can be killed.
 
 ### Controls
-WASD move · Mouse aim · Left click fire · Right click aim down sights · Shift sprint · C crouch · Space jump · R reload · G grenade · F demolition charge · E interact / extract · Q squad hold / follow · H medkit · B radio for artillery (if issued) · M sector map · Tab score · Esc pause
+WASD move · Mouse aim · Left click fire · Right click aim down sights · Shift sprint · C crouch · Z lie down / crawl · Space jump · R reload · G grenade · F demolition charge · E interact / extract · Q squad hold / follow · H medkit · B radio for artillery (if issued) · M sector map · Tab score · Esc pause
 
 ### Older computers
 On the title screen, set:

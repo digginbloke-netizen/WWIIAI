@@ -370,6 +370,19 @@ export class Battle {
     audio.gunshot(kind, d, pan * 0.8);
   }
 
+  // How easy a soldier is to spot, as a multiplier on the distance he can be seen from. Lying down
+  // and crouching hide you, keeping still helps, sprinting gives you away; lying in grass or crops
+  // hides you a little more, and so does the poor light at dawn and dusk. Firing gives you away.
+  visibility(o) {
+    if (o.firedT !== undefined && this.time - o.firedT < 1.5) return 1;
+    const sp = Math.hypot(o.vel.x, o.vel.z);
+    let v = o.prone ? 0.3 : o.crouch ? 0.55 : 1;
+    v *= sp < 0.5 ? 0.75 : sp > 5 ? 1.3 : 1;
+    if (o.prone && this.cfg.terrain !== 'city' && this.world.bldAt(o.pos.x, o.pos.z) < 0) v *= 0.8;
+    if (this.tod !== 'day') v *= 0.85;
+    return v;
+  }
+
   bulletNear(ox, oy, oz, ux, uy, uz, len, shooter) {
     const p = this.player;
     if (!p.alive || shooter.team === p.team) return;
@@ -535,7 +548,7 @@ export class Battle {
       if (owner && t.team === owner.team && t !== owner) continue; // no team damage
       let dm = dmg * Math.pow(1 - dd / radius, 1.5);
       if (!this.world.los(x, y + 0.6, z, t.pos.x, t.pos.y + 1.0, t.pos.z)) dm *= 0.2;
-      if (t.crouch) dm *= 0.8;
+      if (t.prone) dm *= 0.5; else if (t.crouch) dm *= 0.8; // lying flat, most of the blast goes over you
       if (owner) owner._lastWeapon = wname || (owner.isVehicle ? owner.w.name : big ? 'Artillery' : 'Grenade');
       t.damage(dm, owner || null, { x, z });
     }
