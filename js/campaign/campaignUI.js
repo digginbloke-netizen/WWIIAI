@@ -48,12 +48,15 @@ export class CampaignUI {
     this.view.resize();
     this.refresh();
     const token = this.loopId = (this.loopId || 0) + 1;
-    const loop = () => {
+    let last = 0;
+    const loop = (t) => {
       if (!this.running || token !== this.loopId) return;
+      requestAnimationFrame(loop);
+      if (t - last < 1000 / 20) return; // the map only needs ~20 frames a second
+      last = t;
       this.view.selected = this.sel;
       this.view.draw(this.state, this.supply, { targets: this.state.phase !== 'over' ? [...new Set((this.state.board || []).map((m) => m.region))] : [], board: this.state.board, strategic: this.state.strategic });
       this.updateClock();
-      requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
     if (state.phase === 'over') this.showEnd();

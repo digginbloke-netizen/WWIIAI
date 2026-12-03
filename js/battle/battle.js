@@ -346,16 +346,21 @@ export class Battle {
     const look = this.world.flags[1] || this.world.assets.find((a) => a.primary) || { x: 0, z: 0 };
     this.camera.position.set(sp.x, this.world.H(sp.x, sp.z) + 25, sp.z + (this.playerTeam === this.attTeam ? 25 : -25) * this.world.attSign);
     this.camera.lookAt(look.x, 0, look.z);
+    // frame limit (setting): fewer frames = less work for the CPU and graphics card, quieter fans.
+    // While paused or dead (menus, deploy screen) the scene only needs 10 frames a second.
+    const cap = +(localStorage.getItem('rtb.fps') || 60);
     const loop = () => {
       if (!this.running) return;
+      this.raf = requestAnimationFrame(loop);
       const now = performance.now();
+      const limit = this.paused ? 10 : cap;
+      if (limit > 0 && now - this.lastT < 1000 / limit - 3) return;
       const dt = Math.min(0.05, (now - this.lastT) / 1000);
       this.lastT = now;
       if (!this.paused) this.update(dt);
       else if (!this.player.alive) { this.effects.update(dt * 0.3); }
       this.dome.material.uniforms.time.value = this.time;
       this.render(dt);
-      this.raf = requestAnimationFrame(loop);
     };
     this.raf = requestAnimationFrame(loop);
   }

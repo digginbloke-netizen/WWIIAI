@@ -102,7 +102,7 @@ func main() {
 	fmt.Println("   ", url)
 	fmt.Println()
 	fmt.Println("You need a modern browser with WebGL 2: Chrome, Edge or Firefox.")
-	fmt.Println("On Windows 7, use Chrome 109 or Firefox 115 ESR (Internet Explorer")
+	fmt.Println("On Windows 7, use Chrome 109 or Supermium (fastest), or Firefox 115 ESR (Internet Explorer")
 	fmt.Println("can't run the game). If the wrong browser opens, copy the address")
 	fmt.Println("above into Chrome or Firefox.")
 	fmt.Println()

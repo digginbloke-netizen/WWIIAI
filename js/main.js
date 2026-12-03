@@ -61,6 +61,8 @@ const app = {
     const diff = localStorage.getItem('rtb.diff'); if (diff) $('#setDiff').value = diff;
     const bots = localStorage.getItem('rtb.bots'); if (bots) $('#setBots').value = bots;
     const gfx = localStorage.getItem('rtb.gfx'); if (gfx) $('#setGfx').value = gfx;
+    const fps = localStorage.getItem('rtb.fps'); if (fps) $('#setFps').value = fps;
+    $('#setFps').onchange = (e) => localStorage.setItem('rtb.fps', e.target.value);
     const chat = localStorage.getItem('rtb.chatter'); $('#setChat').value = chat === 'off' ? 'off' : 'subs';
     $('#setChat').onchange = (e) => localStorage.setItem('rtb.chatter', e.target.value);
     $('#setGfx').onchange = (e) => localStorage.setItem('rtb.gfx', e.target.value);

@@ -128,7 +128,7 @@ export class MapView {
 
   draw(state, supply, extra = {}) {
     this._rebuildBase(state, supply);
-    this.t += 1 / 60;
+    this.t = performance.now() / 1000;
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#2b2a25';

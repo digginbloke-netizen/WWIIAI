@@ -9,7 +9,7 @@ No build step. Rendering uses [three.js](https://threejs.org) (vendored in `vend
 
 ## Running
 
-**Older PCs:** in Settings, set Graphics to *Very low* (no shadows or post-processing, lower resolution, less grass, shorter view) and Army size to *Small*. Close other programs; on Windows 7 use Chrome 109 or Firefox 115 ESR.
+**Older PCs:** in Settings, set Graphics to *Very low* (no shadows or post-processing, lower resolution, less grass, shorter view) and Army size to *Small*, and Frame limit to *30 fps* (half the work for the CPU and graphics card, and quieter fans). Close other programs. On Windows 7, a Chromium-based browser (Chrome 109, or Supermium) usually runs WebGL much faster than Firefox 115 ESR.
 
 
 **Windows (easiest):** download [`dist/RoadToBerlin44.exe`](dist/RoadToBerlin44.exe) and double-click it. It contains the whole game and opens it in your default browser. Keep its console window open while you play and close it to quit. Windows SmartScreen may warn about an unrecognized app: click *More info*, then *Run anyway*.
