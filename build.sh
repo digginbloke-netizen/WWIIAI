@@ -14,6 +14,17 @@ else
   echo "WARNING: no Go 1.20 found (set GO_WIN); the Windows exe will not run on Windows 7/8." >&2
   GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "dist/RoadToBerlin44.exe" launcher.go
 fi
+# browser build for itch.io (upload as an HTML game; index.html sits at the top of the zip)
+rm -f dist/RoadToBerlin44-web.zip
+python3 - <<'PY'
+import os, zipfile
+with zipfile.ZipFile('dist/RoadToBerlin44-web.zip', 'w', zipfile.ZIP_DEFLATED) as z:
+    z.write('index.html')
+    for top in ['css', 'js', 'vendor', 'assets']:
+        for root, _, files in os.walk(top):
+            for f in sorted(files):
+                z.write(os.path.join(root, f))
+PY
 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o "dist/RoadToBerlin44-mac" launcher.go
 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "dist/RoadToBerlin44-linux" launcher.go
 ls -lh dist

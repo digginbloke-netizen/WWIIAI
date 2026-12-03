@@ -323,7 +323,8 @@ export function randomEvent(s) {
 // =====================================================================
 // AI-run front, Ranger missions and weekly resolution
 // =====================================================================
-const RANGER_NAMES = ['Ruppert', 'Lomell', 'Kuhn', 'Rudder', 'Masny', 'Petty', 'Cripps', 'Goranson', 'Slater', 'Hathaway', 'Kerchner', 'Baugh', 'Dreher', 'Vaughan', 'Fitzsimmons', 'Rafferty', 'Moody', 'Zelepsky', 'Burke', 'Carty', 'Lacy', 'Hale', 'Ortega', 'Nowak', 'Sweeney', 'Bishop', 'Garza', 'Whitfield', 'Kessler', 'Duval'];
+// Fictional names (deliberately not those of the real Rangers who served in 1944)
+const RANGER_NAMES = ['Abbott', 'Barlow', 'Calloway', 'Dempsey', 'Eckert', 'Farrell', 'Garrity', 'Holloway', 'Iverson', 'Jessup', 'Keogh', 'Lindgren', 'Malone', 'Navarro', 'Oakes', 'Pruitt', 'Quinlan', 'Rossi', 'Sandoval', 'Tierney', 'Upton', 'Varga', 'Wozniak', 'Yates', 'Zabrowski', 'Delgado', 'Haskell', 'Mercer', 'Novotny', 'Pell'];
 const RANGER_CLS = ['rifleman', 'assault', 'support', 'rifleman'];
 export function replenishSquad(s) {
   for (const m of s.squad) if (m.status === 'wia') { m.status = 'active'; if (!m.leader) log(s, `${m.rank} ${m.name} returns to the squad from the aid station.`, 'info'); }
