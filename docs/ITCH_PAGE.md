@@ -2,11 +2,7 @@
 
 ## Files to upload
 
-| File | Upload as |
-|---|---|
-| `dist/RoadToBerlin44-web.zip` | Tick **"This file will be played in the browser"** |
-| `dist/RoadToBerlin44.exe` | Windows download (optional) |
-| `dist/RoadToBerlin44-mac`, `dist/RoadToBerlin44-linux` | Mac / Linux downloads (optional) |
+**First release: browser only.** Upload just `dist/RoadToBerlin44-web.zip` and tick **"This file will be played in the browser"**. The Windows download (`dist/RoadToBerlin44.exe`) can be added later as a second upload on the same page.
 
 Rebuild everything with `./build.sh` (see `build.sh` for the Go 1.20 note for Windows 7).
 
@@ -18,8 +14,10 @@ Rebuild everything with `./build.sh` (see `build.sh` for the Go 1.20 note for Wi
   - tick **Click to launch in fullscreen**, or at least **Fullscreen button**
   - leave **Automatically start on page load** off: the click also unlocks sound and the mouse
 - **Mobile friendly:** off (needs a mouse and keyboard)
-- **Pricing:** "No payments", or "Donations" / pay what you want with $0 minimum and a suggested amount
+- **Pricing:** start with **"No payments"**
+  - later, switch to "Donations" (or pay what you want with $0 minimum and a suggested amount) on the same page, with no need to re-upload
   - itch prices are in US dollars: about US$3 is A$5
+- **Community:** turn on **Comments** (or a Community board) so players can leave feedback
 - **Genre:** Shooter / Strategy
 - **Tags:** world-war-ii, fps, strategy, tactical, 3d, singleplayer, browser, prototype
 - **AI disclosure:** the edit page asks whether the project uses generative AI. Say yes and describe how (see the note on the page below).
@@ -67,6 +65,9 @@ On the title screen, set:
 - **Frame limit:** 30 fps
 
 Chrome-based browsers usually run it faster than Firefox. On Windows 7, use Chrome 109 or Supermium.
+
+### Saves
+Your campaign is saved in your browser for this page. Clearing the browser's site data, or playing in a private window, starts you over.
 
 ### About this prototype
 This is a proof of concept: a playable sketch of the kind of WWII game I'd love to see made. It was built with the help of an AI coding assistant (Claude, by Anthropic), which wrote most of the code to my design and direction. Expect rough edges. Feedback on what's fun and what isn't is very welcome.
