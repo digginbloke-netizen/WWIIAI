@@ -150,4 +150,6 @@ those methods `this` is the battle (or the world), exactly as in the class itsel
 
 - Photo textures (`assets/tex`): Poly Haven, CC0.
 - three.js (`vendor`): MIT licence.
+- Models (`assets/models`): "PSX World War Pack" by Retro Dimensions, under the same licence and conditions as the weather files below.
+- three.js GLTFLoader (`vendor/jsm/loaders`, `vendor/jsm/utils`): MIT licence.
 - Weather sounds and particle textures (`assets/weather`): "PSX Weather & Atmosphere" by Retro Dimensions, licensed for use in this game. These files may only be distributed as part of the game, never on their own, and they are not covered by any open licence for the rest of the code. Leave `assets/weather` out if the source is ever shared.

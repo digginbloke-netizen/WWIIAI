@@ -10,6 +10,7 @@ import { CLASSES, WEAPONS } from './battle/weapons.js';
 import { audio } from './audio.js';
 import { VERSION } from './version.js';
 import { loadPhotos } from './battle/textures.js';
+import { loadPackModels } from './battle/packmodels.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -65,6 +66,7 @@ const app = {
     $('#setChat').onchange = (e) => localStorage.setItem('rtb.chatter', e.target.value);
     $('#setGfx').onchange = (e) => localStorage.setItem('rtb.gfx', e.target.value);
     this.photos = loadPhotos(); // photo textures load in the background
+    this.models = loadPackModels(); // and the PSX World War Pack models
     const tick = localStorage.getItem('rtb.tick'); if (tick) $('#setTick').value = tick;
     F.setTickSeconds($('#setTick').value);
     $('#setTick').onchange = (e) => { localStorage.setItem('rtb.tick', e.target.value); F.setTickSeconds(e.target.value); this.tickAcc = 0; };
@@ -173,7 +175,7 @@ const app = {
     show('battle');
     $('#loading').style.display = 'flex';
     $('#deploy').style.display = 'none'; $('#pause').style.display = 'none'; $('#bresult').style.display = 'none';
-    Promise.race([this.photos, new Promise((r) => setTimeout(r, 15000))]).then(() => {
+    Promise.race([Promise.all([this.photos, this.models]), new Promise((r) => setTimeout(r, 15000))]).then(() => {
       try {
         this.battle = new Battle(cfg, $('#battle'), $('#hud'), {
           onPlayerDead: () => this.showDeploy(),

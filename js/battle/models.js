@@ -600,11 +600,14 @@ export function assetModel(type) {
 }
 
 // First-person weapon split by material, with hands placed on the gun's grip and fore-end.
-export function viewModelGroups(team, cls) {
+// The first-person gun and hands as merged geometry per material. With `override` (a pack model's
+// measurements, see packmodels.js) only the hands are built, fitted to that gun; the gun itself is
+// the pack model.
+export function viewModelGroups(team, cls, override = null) {
   const U = UNIFORM[team];
-  const gun = buildGun(team, cls);
+  const gun = override || buildGun(team, cls);
   const groups = { wood: [], metal: [], park: [], dark: [], brass: [], canvas: [], cloth: [], skin: [] };
-  for (const p of gun.parts) {
+  if (!override) for (const p of gun.parts) {
     const key = p.mat === 'wood2' ? 'wood' : p.mat;
     groups[key].push({ g: p.g, c: GUN_COLORS[p.mat] ?? 0x333333, uvScale: 3 });
   }

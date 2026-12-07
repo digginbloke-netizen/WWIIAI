@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { WEAPONS, CLASSES } from './weapons.js';
 import { rayAABB } from './soldier.js';
 import { viewModelGroups } from './models.js';
+import { buildGun } from './guns.js';
+import { packGun } from './packmodels.js';
 import { photo } from './textures.js';
 import { clamp } from '../util.js';
 import { audio } from '../audio.js';
@@ -28,7 +30,10 @@ function envMap() {
 
 function buildViewModel(team, cls) {
   const g = new THREE.Group();
-  const G = viewModelGroups(team, cls);
+  // a model from the PSX World War Pack where there is one for this weapon, else the code-built gun
+  const pack = packGun(team, cls, buildGun(team, cls));
+  const G = viewModelGroups(team, cls, pack && pack.data);
+  if (pack) g.add(pack.group);
   const add = (geo, mat) => { if (!geo) return; const m = new THREE.Mesh(geo, mat); m.renderOrder = 5; g.add(m); };
   const woodMap = photo('planks', 'diff', { gray: 0.75, contrast: 1.6 });
   // walnut / beech stocks, parkerized or blued steel, bakelite, brass
