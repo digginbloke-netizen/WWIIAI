@@ -76,5 +76,6 @@ All soldiers' names are fictional.
 
 ### Credits
 - Photo textures: [Poly Haven](https://polyhaven.com), CC0
+- Weather sounds and particles: PSX Weather & Atmosphere by Retro Dimensions
 - 3D engine: [three.js](https://threejs.org), MIT licence
 - Everything else (3D models and sound effects) is generated in code

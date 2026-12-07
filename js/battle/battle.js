@@ -17,6 +17,7 @@ import * as THREE from 'three';
 import { gfx } from './gfx.js';
 import { World } from './world.js';
 import { Effects } from './effects.js';
+import { Weather } from './weather.js';
 import { Player } from './player.js';
 import { HUD } from './hud.js';
 import { Chatter } from './chatter.js';
@@ -100,8 +101,8 @@ export class Battle {
     this._setupScene();
     this.world = new World(this.scene, cfg);
     this.effects = new Effects(this.scene, this.world, this.camera);
-    this.effects.setWeather(cfg.weather);
-    const vis = { clear: 160, overcast: 140, rain: 105, fog: 55, snow: 90 }[cfg.weather] || 140;
+    this.weather = new Weather(this, cfg.weather, this.tod);
+    const vis = { clear: 160, overcast: 140, rain: 105, storm: 90, fog: 55, snow: 90 }[cfg.weather] || 140;
     this.viewRange = vis * (cfg.terrain === 'forest' ? 0.6 : 1);
 
     this.player = new Player(this, this.camera);
@@ -126,6 +127,7 @@ export class Battle {
     this.tod = tod;
     let sky = new THREE.Color(0x9fb4c8), sun = new THREE.Color(0xfff1d6), sunI = 2.8, hemiI = 1.7;
     if (cfg.weather === 'overcast' || cfg.weather === 'rain') { sky.set(0x8a929a); sunI = 1.2; hemiI = 2.2; }
+    if (cfg.weather === 'storm') { sky.set(0x666d74); sunI = 0.7; hemiI = 1.7; }
     if (cfg.weather === 'fog') { sky.set(0xa0a6a8); sunI = 0.8; hemiI = 2.3; }
     if (cfg.weather === 'snow') { sky.set(0xb4bcc4); sunI = 1.0; hemiI = 2.0; }
     if (tod === 'dusk' || tod === 'dawn') { sky.lerp(new THREE.Color(0xd08a5a), 0.45); sun.set(0xffb070); sunI *= 0.85; hemiI *= 0.85; }
@@ -135,6 +137,7 @@ export class Battle {
     this.skyColor = sky;
     const hemi = new THREE.HemisphereLight(sky.clone().lerp(new THREE.Color(0xffffff), 0.35), 0x6b6248, hemiI);
     scene.add(hemi);
+    this.hemi = hemi;
     const dir = new THREE.DirectionalLight(sun, sunI);
     const el = tod === 'day' ? 0.9 : 0.35, az = this.rng() * Math.PI * 2;
     this.sunDir = new THREE.Vector3(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el));
@@ -146,7 +149,7 @@ export class Battle {
     scene.add(dir); scene.add(dir.target);
     this.sun = dir;
     // sky dome: gradient, sun glow and drifting procedural clouds
-    const cover = { clear: 0.32, overcast: 0.72, rain: 0.85, fog: 0.8, snow: 0.82 }[cfg.weather] ?? 0.5;
+    const cover = { clear: 0.32, overcast: 0.72, rain: 0.85, storm: 0.95, fog: 0.8, snow: 0.82 }[cfg.weather] ?? 0.5;
     const dome = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
       uniforms: {
@@ -279,6 +282,7 @@ export class Battle {
     this._setupPost();
     this.resize();
     audio.ambient(true);
+    this.weather.start();
     // show initial camera overview at our spawn
     const sp = this.world.insert;
     const look = this.world.assets.find((a) => a.primary) || { x: 0, z: 0 };
@@ -320,6 +324,7 @@ export class Battle {
     this._updateBots(dt);
     this._projectiles(dt);
     this.effects.update(dt);
+    this.weather.update(dt);
     // sun/shadow and sky follow the camera
     const c = this.camera.position;
     this.sun.position.set(c.x + this.sunDir.x * 120, c.y + this.sunDir.y * 120, c.z + this.sunDir.z * 120);
@@ -691,6 +696,7 @@ export class Battle {
     this.running = false;
     cancelAnimationFrame(this.raf);
     audio.ambient(false);
+    this.weather.stop();
     if (this.chatter) this.chatter.stop();
     window.removeEventListener('keydown', this._kd);
     window.removeEventListener('keyup', this._ku);

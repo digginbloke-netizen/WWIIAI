@@ -286,10 +286,10 @@ export function onAlliedCapture(s, i) {
 }
 
 const WEATHER_TABLE = {
-  summer: [['clear', 50], ['overcast', 30], ['rain', 14], ['fog', 6]],
-  autumn: [['clear', 25], ['overcast', 30], ['rain', 30], ['fog', 15]],
+  summer: [['clear', 46], ['overcast', 28], ['rain', 12], ['storm', 8], ['fog', 6]],
+  autumn: [['clear', 25], ['overcast', 28], ['rain', 27], ['storm', 5], ['fog', 15]],
   winter: [['clear', 15], ['overcast', 25], ['snow', 40], ['fog', 20]],
-  spring: [['clear', 35], ['overcast', 30], ['rain', 25], ['fog', 10]],
+  spring: [['clear', 35], ['overcast', 28], ['rain', 23], ['storm', 4], ['fog', 10]],
 };
 export function rollWeather(s) {
   const m = currentDate(s).getUTCMonth();

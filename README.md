@@ -63,6 +63,7 @@ Every new campaign opens with the landing, and you can't skip it. You and your R
 - **Bunkers:** concrete casemates with a firing slit facing the enemy, a thick roof and a door at the back. Each has an MG crew who stays at the slit, mostly protected by the concrete, and the Germans send men to refill a bunker that loses its crew. Take them out from behind through the door, throw a grenade through the slit, or blow the bunker with a demolition charge [F], which kills everyone inside.
 - **Houses you can enter:** every house has a real front door (often a back door too), open window frames with shutters and stone sills, a plank floor, and a ceiling. Two-storey houses have a staircase to the first floor. Bullets stop at the walls and pass through the windows and doors. Ruins are roofless shells with broken walls and a rubble heap inside, so they work as strongpoints too. Floors above the first are closed off.
 - **Soldiers in period uniform:** GIs and Rangers wear the M1941 field jacket, olive-drab trousers, canvas leggings and the M1 helmet (some with netting, Rangers with the orange diamond), with the M1923 cartridge belt, suspenders, canteen, haversack and shovel. German soldiers wear the field-grey tunic with stand collar, collar tabs and four pockets, marching boots and the M35 Stahlhelm (or the M43 field cap), with black leather Y-straps, three-cell or MP40 pouches, bread bag, canteen, spade, bayonet and the fluted gas-mask canister.
+- **Weather:** rain falls as streaks with splashes on the ground and stops at the roofs; snow drifts in the wind; fog lies in low banks over the fields, and a thin mist hangs over them at dawn. Thunderstorms (a new kind of weather in summer, spring and autumn) bring heavier, wind-driven rain and lightning that lights up the clouds, followed by thunder after the time sound takes to arrive. Rain and wind are heard all the time and muffled when you are indoors.
 - **Stealth:** how far away the Germans can spot you depends on your stance and movement: lying down hides you best (30% of the normal distance), crouching helps (55%), keeping still helps more and sprinting gives you away; long grass hides a man lying in it, dawn and dusk light is poor, and firing gives your position away. The HUD shows your stance and how visible you are. Your Rangers get down and crawl when you do. Lying flat also makes you much harder to hit and shrugs off most of a blast.
 - **Animation:** soldiers carry their rifles low on patrol and across the body at the run, crouch-run between cover, kneel to fire, go flat under shellfire, kick with recoil, work the action or change magazines with the weapon canted down, wind up and throw grenades, flinch when hit and shuffle when turning. Idle sentries look around. Deaths vary: knees buckle, men fall forward, backward or sideways, and explosions throw them away from the blast.
 - **Battle chatter:** subtitled shouts, Americans in English and Germans in German ("Contact front!", "Reloading!", "Fire in the hole!", "Man down!", "Wer da?", "Alarm! Alarm!", "Granate!", "Sanitäter!"). A suspicious sentry calling out is your cue to freeze. The Battle chatter setting turns it off.
@@ -134,7 +135,8 @@ js/battle/weapons.js         weapon and class stats, difficulty
 js/battle/guns.js            weapon models with iron-sight geometry
 js/battle/models.js          soldiers, foliage, props and enemy-asset models
 js/battle/textures.js        generated and photo textures
-js/battle/effects.js         particles, tracers, explosions, weather
+js/battle/effects.js         particles, tracers, explosions
+js/battle/weather.js         rain, snow, splashes, ground fog and dawn mist, thunderstorms with lightning, weather sounds
 js/battle/hud.js             HUD, minimap, kill feed, scoreboard
 js/battle/chatter.js         battle chatter: English/German shouted lines as subtitles
 js/battle/gfx.js             graphics presets
@@ -143,3 +145,9 @@ js/battle/gfx.js             graphics presets
 Classes are split over several files with a "mixin" pattern: a file exports an object of methods
 and `Object.assign(Battle.prototype, ...)` (or `World.prototype`) adds them to the class, so inside
 those methods `this` is the battle (or the world), exactly as in the class itself.
+
+## Third-party assets
+
+- Photo textures (`assets/tex`): Poly Haven, CC0.
+- three.js (`vendor`): MIT licence.
+- Weather sounds and particle textures (`assets/weather`): "PSX Weather & Atmosphere" by Retro Dimensions, licensed for use in this game. These files may only be distributed as part of the game, never on their own, and they are not covered by any open licence for the rest of the code. Leave `assets/weather` out if the source is ever shared.

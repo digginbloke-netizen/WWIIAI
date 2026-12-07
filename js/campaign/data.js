@@ -173,6 +173,7 @@ export const WEATHER = {
   clear:    { label: 'Clear',    fog: 0.004, air: true },
   overcast: { label: 'Overcast', fog: 0.007, air: true },
   rain:     { label: 'Rain',     fog: 0.011, air: false },
+  storm:    { label: 'Thunderstorm', fog: 0.013, air: false },
   fog:      { label: 'Fog',      fog: 0.024, air: false },
   snow:     { label: 'Snow',     fog: 0.013, air: false },
 };

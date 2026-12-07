@@ -31,6 +31,68 @@ class AudioSys {
     this.brown = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const b = this.brown.getChannelData(0); let last = 0;
     for (let i = 0; i < len; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; b[i] = last * 3.5; }
+    // weather sounds go through their own volume and filter, so they can be muffled indoors
+    this.wxBus = this.ctx.createGain();
+    this.wxFilter = this.ctx.createBiquadFilter(); this.wxFilter.type = 'lowpass'; this.wxFilter.frequency.value = 18000;
+    this.wxBus.connect(this.wxFilter); this.wxFilter.connect(this.master);
+    this._loops = {};
+    this._loadSamples();
+  }
+
+  // ---------- recorded weather sounds (assets/weather) ----------
+  // Loaded in the background; anything asked for before a file arrives starts when it does.
+  _loadSamples() {
+    this.samples = {};
+    const files = { rain: 'Weather_Rain_Loop', wind: 'Weather_Wind_Loop', thunder1: 'Weather_Thunder_01', thunder2: 'Weather_Thunder_02', thunder3: 'Weather_Thunder_03' };
+    for (const [key, file] of Object.entries(files)) {
+      fetch(`assets/weather/${file}.ogg`)
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .then((data) => (data ? this.ctx.decodeAudioData(data) : null))
+        .then((buf) => { if (buf) { this.samples[key] = buf; this._applyWeather(); } })
+        .catch(() => {}); // no file, no sound: the game carries on
+    }
+  }
+  // rain and wind loops at these levels (0 = off, 1 = full), fading in and out over a second or two
+  weather(rain, wind) { this._wx = { rain, wind }; this._applyWeather(); }
+  _applyWeather() {
+    if (!this.ctx || !this._wx) return;
+    for (const key of ['rain', 'wind']) {
+      const want = this._wx[key] || 0;
+      let L = this._loops[key];
+      if (want > 0 && !L && this.samples[key]) {
+        const src = this.ctx.createBufferSource(); src.buffer = this.samples[key]; src.loop = true;
+        const g = this.ctx.createGain(); g.gain.value = 0;
+        src.connect(g); g.connect(this.wxBus);
+        src.start(0, Math.random() * src.buffer.duration); // start somewhere in the loop
+        L = this._loops[key] = { src, g };
+      }
+      if (L) L.g.gain.setTargetAtTime(want, this.ctx.currentTime, 0.8);
+    }
+  }
+  stopWeather() {
+    for (const L of Object.values(this._loops || {})) { try { L.src.stop(); } catch (e) {} L.src.disconnect(); }
+    this._loops = {}; this._wx = null;
+    if (this.ctx) this.setIndoor(false);
+  }
+  // indoors: the weather is heard through the walls, duller and quieter
+  setIndoor(on) {
+    if (!this.wxFilter || this._indoor === on) return;
+    this._indoor = on;
+    const t = this.ctx.currentTime;
+    this.wxFilter.frequency.setTargetAtTime(on ? 700 : 18000, t, 0.2);
+    this.wxBus.gain.setTargetAtTime(on ? 0.5 : 1, t, 0.2);
+  }
+  // a thunderclap from a strike `dist` metres away: it arrives at the speed of sound, and distant
+  // thunder is quieter and has lost its crack (only the low rumble carries)
+  thunder(dist) {
+    if (!this.ctx) return;
+    const keys = ['thunder1', 'thunder2', 'thunder3'].filter((k) => this.samples[k]);
+    if (!keys.length) return;
+    const src = this.ctx.createBufferSource(); src.buffer = this.samples[keys[Math.floor(Math.random() * keys.length)]];
+    const f = this.ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = Math.max(400, 6000 - dist * 1.8);
+    const g = this.ctx.createGain(); g.gain.value = Math.max(0.25, Math.min(1, 1.25 - dist / 2600));
+    src.connect(f); f.connect(g); g.connect(this.wxBus);
+    src.start(this.ctx.currentTime + dist / 343);
   }
   _wake() {
     if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') { try { this.ctx.resume(); } catch (e) {} }

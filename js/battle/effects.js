@@ -1,4 +1,4 @@
-// Particles, tracers, explosions, decals, weather.
+// Particles, tracers, explosions and decals. (Weather: weather.js.)
 import * as THREE from 'three';
 import { puffTexture } from './textures.js';
 
@@ -114,7 +114,6 @@ export class Effects {
     this.decals = [];
     this.decalMat = new THREE.MeshBasicMaterial({ color: 0x15120e, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
     this.decalGeo = new THREE.CircleGeometry(1, 12).rotateX(-Math.PI / 2);
-    this.weather = null;
   }
 
   tracer(sx, sy, sz, ex, ey, ez) {
@@ -159,18 +158,6 @@ export class Effects {
     if (this.decals.length > 40) this.scene.remove(this.decals.shift());
   }
 
-  setWeather(kind) {
-    if (kind !== 'rain' && kind !== 'snow') return;
-    const n = kind === 'rain' ? 2500 : 1800;
-    const pos = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { pos[i * 3] = (Math.random() - 0.5) * 60; pos[i * 3 + 1] = Math.random() * 30; pos[i * 3 + 2] = (Math.random() - 0.5) * 60; }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const m = new THREE.PointsMaterial({ color: kind === 'rain' ? 0xaabbcc : 0xffffff, size: kind === 'rain' ? 0.06 : 0.12, transparent: true, opacity: kind === 'rain' ? 0.55 : 0.9, depthWrite: false });
-    const p = new THREE.Points(g, m); p.frustumCulled = false;
-    this.scene.add(p);
-    this.weather = { p, pos, n, speed: kind === 'rain' ? 22 : 2.2, kind };
-  }
-
   update(dt) {
     this.smoke.update(dt); this.fire.update(dt);
     // tracers
@@ -185,15 +172,5 @@ export class Effects {
     }
     this.trGeo.attributes.position.needsUpdate = true;
     for (const L of this.lights) { if (L.t > 0) { L.t -= dt; L.l.intensity *= Math.pow(0.002, dt); if (L.t <= 0) L.l.intensity = 0; } }
-    if (this.weather) {
-      const w = this.weather, c = this.camera.position;
-      for (let i = 0; i < w.n; i++) {
-        const k = i * 3;
-        w.pos[k + 1] -= w.speed * dt * (0.8 + (i % 5) * 0.1);
-        if (w.kind === 'snow') { w.pos[k] += Math.sin(i + w.pos[k + 1] * 0.5) * dt * 0.5; }
-        if (w.pos[k + 1] < c.y - 10) { w.pos[k + 1] = c.y + 20; w.pos[k] = c.x + (Math.random() - 0.5) * 60; w.pos[k + 2] = c.z + (Math.random() - 0.5) * 60; }
-      }
-      w.p.geometry.attributes.position.needsUpdate = true;
-    }
   }
 }
